@@ -1,0 +1,36 @@
+# Card rules. Ported from Clembot's generator, with two intentional changes:
+#   * min_level: no square may show a CP below a level-6 Pokémon (weather boosting starts at 6)
+#   * gender comes from the Game Master (override per species below if needed)
+min_level: 6
+min_iv: 0            # IVs used for the floor CP. Set to 4 for the weather-boosted IV floor.
+
+# Optional: species key -> male fraction, for species the Game Master has no gender data for.
+gender_overrides: {}
+
+monthly:
+  # 3x3 grid, row-major. "free" is the centre square.
+  # level: [min, max]   random level for the square
+  # window: n           CP window may stretch n levels either side
+  # spread_levels: [..] sum these levels' spreads (instead of the square's own level)
+  # spread_mult: n      multiply the spread
+  # extra: weight | height | gender
+  cells:
+    - {level: [6, 9]}
+    - {level: [4, 14], window: 2, spread_levels: [12, 13, 14], spread_mult: 2, extra: weight}
+    - {level: [18, 21]}
+    - {level: [10, 13], spread_mult: 2, extra: gender}
+    - free
+    - {level: [22, 25], spread_mult: 2, extra: gender}
+    - {level: [14, 17]}
+    - {level: [16, 26], window: 1, spread_levels: [8, 9, 10], spread_mult: 2, extra: height}
+    - {level: [26, 30]}
+
+year_end:
+  # 3 across, 4 down, no free square. Each user gets a seeded draw from the scraped pool.
+  columns: 3
+  rows: 4
+  level_low: [10, 12]
+  level_high: [22, 28]
+  spread: [120, 160]
+  big_multiplier: 1.6   # squares with a height/weight clue get wider ranges
+  extras: {weight: 2, height: 2}

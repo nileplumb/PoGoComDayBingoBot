@@ -1,0 +1,11 @@
+# Scheduled jobs. A failing job is logged and retried next interval; it never stops the bot.
+jobs:
+  - name: refresh-stats
+    kind: refresh_stats
+    every_hours: 24
+
+  - name: refresh-theme
+    kind: refresh_theme
+    every_hours: 12
+    # Set a channel ID to post a sample card whenever the theme changes.
+    announce_channel_id: null

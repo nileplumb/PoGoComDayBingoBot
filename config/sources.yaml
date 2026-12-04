@@ -1,0 +1,33 @@
+# Stats sources are tried in order; the first that downloads, parses and validates wins.
+# Add ANY URL that serves a Pokémon GO Game Master JSON (PokeMiners updates sporadically,
+# so list a backup). Sources come from this file only, never from Discord commands.
+stats_sources:
+  - name: pokeminers
+    url: https://raw.githubusercontent.com/PokeMiners/game_masters/master/latest/latest.json
+  # - name: my-backup
+  #   url: https://example.org/path/to/game_master.json
+
+stats_min_species: 400   # sanity check before a download is accepted
+
+scraper:
+  type: pogo_news
+  base_urls: [https://pokemongo.com, https://pokemongolive.com]
+  url_templates: ["/news/community-day-{month}-{year}"]
+  urls: []               # extra full URLs to always check
+  months_ahead: 1        # this month and next
+  year_end_markers: ["every pokemon", "pokemon from community days", "previous community days"]
+  year_end_min_species: 8
+
+uicons:
+  # Default theme repo. Admins can change it per server with /bingo uicons.
+  default_url: https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS
+
+http:
+  min_interval_s: 2.0     # minimum gap between requests to one host
+  cache_ttl_s: 21600      # news pages are cached for 6 hours
+  retries: 3
+
+imaging:
+  type: pillow
+  silhouette_style: fill   # year-end squares: "fill" (faint silhouette) or "outline"
+  # template: path/to/other_template.png   # same 514x849 layout as assets/bingo.png

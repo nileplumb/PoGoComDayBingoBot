@@ -1,0 +1,7 @@
+# Tested here: Python 3.12 with the versions below (everything except discord.py).
+discord.py>=2.4,<3      # NOT installed in the dev sandbox: the Discord layer is untested here
+Pillow==13.0.0
+requests==2.34.2
+beautifulsoup4==4.15.0
+PyYAML==6.0.3
+python-dotenv>=1.0      # optional: only used to read a .env file

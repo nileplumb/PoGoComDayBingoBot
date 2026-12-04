@@ -1,0 +1,54 @@
+"""Test doubles. No network anywhere in the suite."""
+
+from __future__ import annotations
+
+import io
+
+from PIL import Image
+
+from bingobot.scraping.http import Body, NotFoundError
+
+from helpers import fake_sprite
+
+
+class StubHttp:
+    """Stands in for HttpClient. pages: url -> str | bytes | Exception."""
+
+    def __init__(self, pages: dict | None = None) -> None:
+        self.pages = pages or {}
+        self.calls: list[str] = []
+
+    def _lookup(self, url: str):
+        self.calls.append(url)
+        if url not in self.pages:
+            raise NotFoundError(url)
+        value = self.pages[url]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def get_text(self, url: str, **_kw) -> str:
+        value = self._lookup(url)
+        return value if isinstance(value, str) else value.decode()
+
+    def get_bytes(self, url: str, **_kw):
+        value = self._lookup(url)
+        if value is None:
+            return None
+        data = value.encode() if isinstance(value, str) else value
+        return Body(data, {"etag": "abc"})
+
+
+class StubIcons:
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, bool]] = []
+
+    def get(self, base_url, ref, shiny=False):
+        self.requests.append((base_url, ref.name, shiny))
+        return fake_sprite(shiny=shiny)
+
+
+def png_bytes(size=(64, 64)) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGBA", size, (10, 20, 30, 255)).save(out, "PNG")
+    return out.getvalue()
