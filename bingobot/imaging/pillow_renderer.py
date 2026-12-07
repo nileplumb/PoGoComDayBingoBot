@@ -1,39 +1,100 @@
 """Pillow renderer.
 
-monthly   : fills the bingo.png template (header sprites, centre outline, 3x3 text, CP table).
-year_end  : composes a 3x4 portrait card using bingo.png's header over a generated gradient.
+monthly   : logo + header sprites over the news post's artwork (or a colour gradient), a 3x3 grid tinted from the
+            featured Pokémon's colours. Extended mode adds the CP table section underneath.
+year_end  : logo + Day 1 / Day 2 sprite clusters and a 3x4 grid with one outlined Pokémon per square.
+All text is Lato (the gender symbols fall back to DejaVu: Lato has no glyph for them).
 """
 
 from __future__ import annotations
 
 import io
+from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from ..cards import Card
-from .base import RenderAssets
+from .base import RGB, RenderAssets
+from .colours import DEFAULT_COLOURS, dominant_colour, shade  # noqa: F401
 
 ASSETS = Path(__file__).parent / "assets"
-SIZE = (514, 816)  # table ends at y=810; 6px of template background below it (5px clean) matches the side margins
-
-# Measured from bingo.png / the Gible card.
+W = 514
+HEADER_H = 144
+ROUNDUP_STRIP_H = 118  # logo + sprite clusters, under the big header image on the year-end card
 GRID_X = [14, 177, 339, 500]
 GRID_Y = [144, 254, 365, 476]
-TABLE_TOP, TABLE_ROW_H, TABLE_BASELINE = 571, 23.9, 17
-TABLE_RIGHT_X = [101, 236, 357, 486]
-HEADLINE = {15: 169, 20: 303, 25: 437}
-HEADLINE_Y = 546
-HEADER_BOXES = ((8, 0, 178, 142), (336, 0, 506, 142))
+PAD = 6  # bottom padding, matching the side margins
+COMPACT_H = GRID_Y[-1] + PAD  # 482
+EXTENDED_H = 816
+
+# Extended section geometry (measured from the original design).
+TABLE_TOP, ROW_H = 571, 23.9
+COL_X0, COL_W, LABEL_W = [5, 131, 257, 383], 126, 44
+HEADLINES = {15: 170, 20: 305, 25: 440}  # level -> x centre
+# The bonus block is centred on the text of the "Lvl 35" cell: from its label to the end of its value.
+LVL35_LEFT = COL_X0[3] + 4
+LVL35_RIGHT = {False: COL_X0[3] + COL_W - 12, True: COL_X0[3] + COL_W - 3}  # single / dual: where the value text ends
+BONUS_CENTRES = {dual: (LVL35_LEFT + right) // 2 for dual, right in LVL35_RIGHT.items()}  # 442 / 446
+BONUS_MAX_W = 509 - COL_X0[3] - 8  # stay inside the table's right margin
+
+HEADER_BOXES = ((6, 2, 176, 142), (338, 2, 508, 142))
+GOLD = (255, 214, 64)
+YEAR_END_COLOURS: list[RGB] = [(255, 205, 40), (50, 130, 235)]
+PILL_COLOURS = ((226, 126, 170), (120, 190, 240))
+TAGS = ("XXS", "XS", "XL", "XXL")
 
 
+# ---- small helpers -----------------------------------------------------------------------------
+@lru_cache(maxsize=64)
 def _font(name: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(str(ASSETS / "fonts" / name), size)
+
+
+def lato(size: int) -> ImageFont.FreeTypeFont:
+    return _font("Lato-Regular.ttf", size)
+
+
+def symbols(size: int) -> ImageFont.FreeTypeFont:
+    return _font("DejaVuSansMono.ttf", size)
+
+
+@lru_cache(maxsize=32)
+def _asset(path: str) -> Image.Image:
+    return Image.open(ASSETS / path).convert("RGBA")
+
+
+MALE_SYMBOL, FEMALE_SYMBOL = "\u2642", "\u2640"
+
+
+def gender_icon(symbol: str) -> Image.Image | None:
+    """The supplied round blue/red gender icons (None for anything else)."""
+    name = {MALE_SYMBOL: "male", FEMALE_SYMBOL: "female"}.get(symbol)
+    return _asset(f"icons/{name}.png") if name else None
+
+
+def is_tag(text: str) -> bool:
+    return text in TAGS
+
+
+def clue_fill(text: str):
+    """Chase tags (XXL / XXS) are drawn in gold so they stand out."""
+    return GOLD if text in ("XXL", "XXS") else "white"
 
 
 def fit(image: Image.Image, width: int, height: int) -> Image.Image:
     ratio = min(width / image.width, height / image.height)
     return image.resize((max(1, int(image.width * ratio)), max(1, int(image.height * ratio))), Image.LANCZOS)
+
+
+def put(canvas: Image.Image, layer: Image.Image, xy: tuple[int, int]) -> None:
+    """Alpha-composite that tolerates layers hanging off the canvas."""
+    canvas.paste(layer, xy, layer)
+
+
+def put_centered(canvas: Image.Image, layer: Image.Image, cx: float, cy: float) -> None:
+    put(canvas, layer, (int(cx - layer.width / 2), int(cy - layer.height / 2)))
 
 
 def silhouette(image: Image.Image, opacity: float) -> Image.Image:
@@ -52,137 +113,304 @@ def outline(image: Image.Image, opacity: float, width: int = 2) -> Image.Image:
     return out
 
 
-def paste_centered(canvas: Image.Image, layer: Image.Image, box: tuple[int, int, int, int]) -> None:
-    x0, y0, x1, y1 = box
-    layer = fit(layer, x1 - x0, y1 - y0)
-    canvas.alpha_composite(layer, (x0 + (x1 - x0 - layer.width) // 2, y0 + (y1 - y0 - layer.height) // 2))
+def text(draw: ImageDraw.ImageDraw, xy, content: str, font, anchor: str = "mm", fill="white", weight: int = 1) -> None:
+    """Outlined text. weight 1 thickens Lato Regular a little (the designs use a heavier face for numbers)."""
+    draw.text(xy, content, font=font, fill=(0, 0, 0), anchor=anchor, stroke_width=2 + weight)
+    draw.text(xy, content, font=font, fill=fill, anchor=anchor, stroke_width=weight, stroke_fill=fill)
 
 
-def _text(draw: ImageDraw.ImageDraw, xy, text: str, font, anchor: str = "mm") -> None:
-    draw.text(xy, text, font=font, fill="white", anchor=anchor, stroke_width=2, stroke_fill=(0, 0, 0, 200))
-
-
-def _fit_font(draw: ImageDraw.ImageDraw, text: str, name: str, size: int, max_width: int) -> ImageFont.FreeTypeFont:
+def fit_font(draw: ImageDraw.ImageDraw, lines: list[str], max_width: int, start: int = 17) -> ImageFont.FreeTypeFont:
+    size = start
     while size > 9:
-        font = _font(name, size)
-        if draw.textlength(text, font=font) <= max_width:
+        font = lato(size)
+        if max(draw.textlength(line, font=font) for line in lines) <= max_width:
             return font
         size -= 1
-    return _font(name, 9)
+    return lato(9)
 
 
+def sparkle(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float) -> None:
+    """A gold four-point star, like the sparkles in the free square."""
+    k = r * 0.26
+    draw.polygon([(cx, cy - r), (cx + k, cy - k), (cx + r, cy), (cx + k, cy + k),
+                  (cx, cy + r), (cx - k, cy + k), (cx - r, cy), (cx - k, cy - k)], fill=GOLD)
+
+
+def cluster_layout(count: int, box: tuple[int, int, int, int]) -> list[tuple[float, float, float]]:
+    """(x, y, size) for each sprite of a header cluster, drawn in order (later ones overlap earlier ones)."""
+    x0, y0, x1, y1 = box
+    width, height = x1 - x0, y1 - y0
+    if count <= 0:
+        return []
+    if count == 1:
+        return [((x0 + x1) / 2, (y0 + y1) / 2, float(min(width, height)))]
+    rows = 1 if count <= 2 else 2 if count <= 6 else 3
+    counts = [count // rows + (1 if r < count % rows else 0) for r in range(rows)]
+    widest = max(counts)
+    size = min(width / widest * 1.3, height / rows * 1.3 if rows > 1 else height, 118.0)
+    out = []
+    for r, per_row in enumerate(counts):
+        cy = y0 + (r + 0.5) * height / rows
+        cy = min(max(cy, y0 + size / 2), y1 - size / 2)  # keep whole sprites inside the header
+        stagger = (width / (widest * 5)) * (1 if r % 2 else -1) if rows > 1 else 0
+        for j in range(per_row):
+            out.append((x0 + (j + 0.5) * width / per_row + stagger, cy, size))
+    return out
+
+
+def bonus_block_layout(draw: ImageDraw.ImageDraw, lines: list[str], dual: bool = False) -> dict:
+    """Where the extended mode's bonus text sits: centred on the Lvl 35 cell's text (which is wider on dual
+    days, where two values follow the label), shrunk to fit."""
+    font = fit_font(draw, lines, BONUS_MAX_W)
+    widths = [draw.textlength(line, font=font) for line in lines]
+    return {"centre_x": BONUS_CENTRES[dual], "font": font, "widths": widths, "max_width": BONUS_MAX_W}
+
+
+def hero_band(hero: Image.Image, top: float = 0.30, bottom: float = 0.77) -> Image.Image:
+    """The middle of a news header, between the Pokémon GO logo and the Community Day banner."""
+    hero = hero.convert("RGB")
+    band = hero.crop((0, int(hero.height * top), hero.width, int(hero.height * bottom)))
+    return band.resize((W, max(1, round(band.height * W / band.width))), Image.LANCZOS)
+
+
+# ---- renderer ----------------------------------------------------------------------------------
 class PillowImageGenerator:
-    def __init__(self, template: Path | None = None, silhouette_style: str = "fill") -> None:
-        self.template = Path(template) if template else ASSETS / "bingo.png"
+    def __init__(self, silhouette_style: str = "outline", hero_top: float = 0.30, hero_bottom: float = 0.77,
+                 mirror_right: bool = True, year_end_hero_max_height: int = 300) -> None:
         self.silhouette_style = silhouette_style
+        self.year_end_hero_max_height = year_end_hero_max_height
+        self.hero_top, self.hero_bottom = hero_top, hero_bottom
+        self.mirror_right = mirror_right
 
-    def generate(self, card: Card, assets: RenderAssets) -> bytes:
-        image = self._monthly(card, assets) if card.layout == "monthly" else self._year_end(card, assets)
+    def generate(self, card: Card, assets: RenderAssets, extended: bool = False) -> bytes:
+        if card.layout == "monthly":
+            image = self._monthly(card, assets, extended)
+        else:
+            image = self._year_end(card, assets)
         out = io.BytesIO()
         image.convert("RGB").save(out, "PNG", optimize=True)
         return out.getvalue()
 
-    # ---- monthly ----------------------------------------------------------
-    def _monthly(self, card: Card, assets: RenderAssets) -> Image.Image:
-        canvas = Image.open(self.template).convert("RGBA")
-        if canvas.size != SIZE:
-            canvas = canvas.resize(SIZE, Image.LANCZOS)
-        if assets.sprite is not None:
-            paste_centered(canvas, assets.sprite, HEADER_BOXES[0])
-        shiny = assets.shiny or assets.sprite
-        if shiny is not None:
-            paste_centered(canvas, ImageOps.mirror(shiny), HEADER_BOXES[1])
+    # -- shared pieces
+    def _background(self, size: tuple[int, int], assets: RenderAssets, base: RGB) -> Image.Image:
+        width, height = size
+        if assets.hero is not None:
+            band = hero_band(assets.hero, self.hero_top, self.hero_bottom)
+            canvas = band.resize((width, height), Image.LANCZOS).filter(ImageFilter.GaussianBlur(9))
+            canvas = Image.blend(canvas, Image.new("RGB", canvas.size, (0, 0, 0)), 0.18).convert("RGBA")
+            fade = Image.new("L", (width, band.height), 255)
+            fd = ImageDraw.Draw(fade)
+            for i in range(10):
+                fd.line([(0, band.height - 1 - i), (width, band.height - 1 - i)], fill=int(255 * i / 10))
+            canvas.paste(band.convert("RGBA"), (0, 0), fade)
+            return canvas
+        canvas = Image.new("RGBA", size)
+        d = ImageDraw.Draw(canvas)
+        for y in range(height):
+            f = 0.55 - 0.37 * (y / height)
+            d.line([(0, y), (width, y)], fill=shade(base, f) + (255,))
+        return canvas
+
+    @staticmethod
+    def _hero_cover(size: tuple[int, int], hero: Image.Image) -> Image.Image:
+        """The news header as a soft, darkened backdrop for the roundup card (its own art is too busy to read over)."""
+        width, height = size
+        hero = hero.convert("RGB")
+        ratio = max(width / hero.width, height / hero.height)
+        cover = hero.resize((int(hero.width * ratio) + 1, int(hero.height * ratio) + 1), Image.LANCZOS)
+        left, top = (cover.width - width) // 2, (cover.height - height) // 2
+        cover = cover.crop((left, top, left + width, top + height)).filter(ImageFilter.GaussianBlur(7))
+        return Image.blend(cover, Image.new("RGB", cover.size, (8, 12, 18)), 0.45).convert("RGBA")
+
+    def _header(self, canvas: Image.Image, assets: RenderAssets, logo_y: int = 3, boxes=HEADER_BOXES,
+                pill_y: int = 4, logo_scale: float = 1.0) -> None:
+        if assets.hero is not None:
+            self._hero_header(canvas, assets)
+            return
+        logo = _asset("logo.png")
+        if logo_scale != 1.0:
+            logo = logo.resize((int(logo.width * logo_scale), int(logo.height * logo_scale)), Image.LANCZOS)
+        put(canvas, logo, ((W - logo.width) // 2, logo_y))
+        for sprites, box, mirrored in ((assets.left, boxes[0], False), (assets.right, boxes[1], self.mirror_right)):
+            for sprite, (x, y, size) in zip(sprites, cluster_layout(len(sprites), box)):
+                layer = fit(ImageOps.mirror(sprite) if mirrored else sprite, int(size), int(size))
+                put_centered(canvas, layer, x, y)
+        if assets.day_labels and assets.left and assets.right:
+            draw = ImageDraw.Draw(canvas)
+            for label, colour, x in zip(assets.day_labels, PILL_COLOURS, (6, W - 6 - 62)):
+                draw.rounded_rectangle((x, pill_y, x + 62, pill_y + 22), radius=11, fill=colour)
+                draw.text((x + 31, pill_y + 11), label, font=lato(15), fill="white", anchor="mm")
+
+    def _hero_header(self, canvas: Image.Image, assets: RenderAssets) -> None:
+        """Logo on the left, the post's own artwork (phone + Pokémon) in the middle, flanked by the normal
+        and shiny sprites; the evolution and its charge move sit on the right."""
+        logo = _asset("logo.png")
+        logo = logo.resize((int(logo.width * 0.78), int(logo.height * 0.78)), Image.LANCZOS)
+        put(canvas, logo, (2, 14))
+        for sprites, cx, mirrored in ((assets.left, 167, False), (assets.right, 342, self.mirror_right)):
+            for sprite in sprites[:1]:
+                layer = fit(ImageOps.mirror(sprite) if mirrored else sprite, 78, 104)
+                put_centered(canvas, layer, cx, 80)
+        if assets.evolution is not None:
+            put_centered(canvas, fit(assets.evolution, 118, 118), 448, 62)
+        if assets.move_name:
+            draw = ImageDraw.Draw(canvas)
+            draw.rounded_rectangle((392, 112, 508, 135), radius=6, fill=(250, 250, 250, 235))
+            x = 398
+            if assets.move_icon is not None:
+                icon = fit(assets.move_icon, 24, 18)
+                put_centered(canvas, icon, x + 12, 123)
+                x += 28
+            font = fit_font(draw, [assets.move_name], 508 - 6 - x, start=15)
+            draw.text((x, 124), assets.move_name, font=font, fill=(40, 62, 74), anchor="lm")
+
+    @staticmethod
+    def _cell(canvas: Image.Image, box, colour: RGB) -> None:
+        overlay = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        ImageDraw.Draw(overlay).rectangle(box, fill=colour + (150,), outline=(0, 0, 0, 200), width=2)
+        canvas.alpha_composite(overlay)
+
+    # -- monthly
+    def _monthly(self, card: Card, assets: RenderAssets, extended: bool) -> Image.Image:
+        colours = (assets.colours or DEFAULT_COLOURS) + DEFAULT_COLOURS
+        height = EXTENDED_H if extended else COMPACT_H
+        mix = tuple(sum(c[i] for c in colours[:2]) // 2 for i in range(3))
+        canvas = self._background((W, EXTENDED_H), assets, mix)  # type: ignore[arg-type]
+        self._header(canvas, assets)
+
+        for index in range(9):
+            col, row = index % 3, index // 3
+            self._cell(canvas, (GRID_X[col], GRID_Y[row], GRID_X[col + 1], GRID_Y[row + 1]), colours[index % 2])
         draw = ImageDraw.Draw(canvas)
-        line_font, big_font = _font("Helvetica-Bold.ttf", 18), _font("DejaVuSansMono.ttf", 38)
+        first_font, tag_font = lato(19), lato(30)
 
         for index, cell in enumerate(card.cells):
             col, row = index % 3, index // 3
             x0, x1, y0, y1 = GRID_X[col], GRID_X[col + 1], GRID_Y[row], GRID_Y[row + 1]
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
             if cell.free:
-                if assets.sprite is not None:
-                    ghost = outline(fit(assets.sprite, 120, 100), 0.85)
-                    canvas.alpha_composite(ghost, (cx - ghost.width // 2 + 22, cy - ghost.height // 2 + 4))
+                for dx, dy, r in ((-62, -30, 15), (-40, 0, 12), (-68, 8, 9)):
+                    sparkle(draw, cx + dx, cy + dy, r)
+                box = (cx - 34, y0 + 8, x1 - 6, y1 - 8)
+                count = max(1, len(assets.centre))
+                for n, sprite in enumerate(assets.centre):
+                    slot_w = (box[2] - box[0]) // count
+                    ghost = outline(fit(sprite, slot_w, box[3] - box[1]), 0.9)
+                    put_centered(canvas, ghost, box[0] + slot_w * (n + 0.5), (box[1] + box[3]) / 2)
                 continue
             first, extras = cell.lines[0], cell.lines[1:]
-            _text(draw, (cx, cy - (16 if extras else 0)), first, line_font)
+            text(draw, (cx, cy - (16 if extras else 0)), first, first_font)
             for extra in extras:
-                if len(extra) == 1:  # gender symbol
-                    _text(draw, (cx, cy + 22), extra, big_font)
+                if len(extra) == 1:  # gender
+                    put_centered(canvas, fit(gender_icon(extra), 40, 40), cx, cy + 24)
+                elif is_tag(extra):
+                    text(draw, (cx, cy + 22), extra, tag_font, fill=clue_fill(extra))
                 else:
-                    _text(draw, (cx, cy + 20), extra, line_font)
+                    text(draw, (cx, cy + 20), extra, first_font, fill=clue_fill(extra))
 
-        if assets.cp_table:
-            value_font = _font("Helvetica-Bold.ttf", 20)
-            for level, value in assets.cp_table.items():
-                col, row = (level - 1) // 10, (level - 1) % 10
-                baseline = TABLE_TOP + TABLE_ROW_H * row + TABLE_BASELINE
-                draw.text((TABLE_RIGHT_X[col], baseline), str(value), font=value_font, fill="white", anchor="rs")
-            head_font = _font("Helvetica-Bold.ttf", 30)
-            for level, x in HEADLINE.items():
-                if level in assets.cp_table:
-                    draw.text((x, HEADLINE_Y), str(assets.cp_table[level]), font=head_font, fill="white", anchor="mm")
-        return canvas
+        if extended:
+            self._extended(canvas, draw, assets, colours)
+        return canvas.crop((0, 0, W, height))
 
-    # ---- year end ---------------------------------------------------------
+    def _extended(self, canvas: Image.Image, draw: ImageDraw.ImageDraw, assets: RenderAssets, colours: list[RGB]) -> None:
+        tables = assets.cp_tables
+        if not tables:
+            return
+        dual = len(tables) >= 2
+        # badge and the three headline CPs
+        put(canvas, _asset("icons/badge.png"), (3, 466))
+        for (level, x), icon in zip(HEADLINES.items(), ("binoculars", "egg_raid", "wb")):
+            put_centered(canvas, _asset(f"icons/{icon}.png"), x, 505)
+            if not dual:
+                text(draw, (x, 548), str(tables[0].get(level, "")), lato(32))
+                continue
+            for n in range(2):
+                cell = (x - 56 + 56 * n, 532, x + 56 * n, 564)
+                draw.rectangle(cell, fill=shade(colours[n], 0.7))
+                text(draw, ((cell[0] + cell[2]) // 2, 548), str(tables[n].get(level, "")), lato(22), weight=0)
+
+        # the table: stripes tinted from the featured colours
+        label_font = lato(15)
+        value_font = lato(16 if dual else 19)
+        for level in range(1, 36):
+            col, row = (level - 1) // 10, (level - 1) % 10
+            x0, y0 = COL_X0[col], TABLE_TOP + ROW_H * row
+            y1 = y0 + ROW_H
+            stripe = shade(colours[row % 2], 0.42) if not dual else ((26, 36, 46) if row % 2 == 0 else (40, 54, 68))
+            draw.rectangle((x0, y0, x0 + COL_W, y1 - 1), fill=stripe)
+            draw.text((x0 + 4, (y0 + y1) / 2), f"Lvl {level}", font=label_font, fill="white", anchor="lm")
+            if not dual:
+                text(draw, (x0 + COL_W - 12, (y0 + y1) / 2 + 1), str(tables[0][level]), value_font, anchor="rm")
+                continue
+            cell_w = (COL_W - LABEL_W) // 2
+            for n in range(2):
+                left = x0 + LABEL_W + cell_w * n
+                draw.rectangle((left, y0, left + cell_w, y1 - 1), fill=shade(colours[n], 0.62 if row % 2 else 0.5))
+                text(draw, (left + cell_w - 3, (y0 + y1) / 2 + 1), str(tables[n][level]), value_font, anchor="rm", weight=0)
+        if dual:  # type icon above each Pokémon's column
+            cell_w = (COL_W - LABEL_W) // 2
+            for n, icon in enumerate(assets.type_icons[:2]):
+                if icon is not None:
+                    put_centered(canvas, fit(icon, 40, 26), COL_X0[0] + LABEL_W + cell_w * (n + 0.5), 556)
+
+        # bonus block: icons + text, centred on the Lvl 35 text and sized to fit
+        lines = ["Mega Evolve", "Same Typing", "Get Bonus Candy"]
+        layout = bonus_block_layout(draw, lines, dual)
+        row_mid = lambda r: TABLE_TOP + ROW_H * (r + 0.5)  # noqa: E731
+        icons = fit(_asset("icons/bonus.png"), BONUS_MAX_W - 14, 30)
+        put_centered(canvas, icons, layout["centre_x"], TABLE_TOP + ROW_H * 6.2)
+        for line, r in zip(lines, (7, 8, 9)):
+            text(draw, (layout["centre_x"], row_mid(r)), line, layout["font"], weight=0)
+
+    # -- year end
     def _year_end(self, card: Card, assets: RenderAssets) -> Image.Image:
-        template = Image.open(self.template).convert("RGBA")
-        if template.size != SIZE:
-            template = template.resize(SIZE, Image.LANCZOS)
-        # Background: gradient from the header's bottom colour down to a dark tone.
-        strip = template.crop((0, 0, SIZE[0], 142))
-        edge = strip.crop((0, 118, SIZE[0], 142)).resize((1, 1), Image.BOX).getpixel((0, 0))[:3]
-        canvas = Image.new("RGBA", SIZE)
-        gradient = ImageDraw.Draw(canvas)
-        for y in range(SIZE[1]):
-            t = min(1.0, y / SIZE[1])
-            gradient.line([(0, y), (SIZE[0], y)], fill=tuple(int(c * (1 - 0.72 * t)) for c in edge) + (255,))
-        # Fade the header into the gradient: gently under the logo, earlier at the sides
-        # (the sides hold foliage that would otherwise show a hard edge).
-        side, logo = Image.new("L", strip.size, 255), Image.new("L", strip.size, 255)
-        sd, ld = ImageDraw.Draw(side), ImageDraw.Draw(logo)
-        for y in range(142):
-            sd.line([(0, y), (SIZE[0], y)], fill=int(255 * max(0.0, min(1.0, (130 - y) / 34))))
-            ld.line([(0, y), (SIZE[0], y)], fill=int(255 * max(0.0, min(1.0, (141 - y) / 6))))
-        columns = Image.new("L", strip.size, 0)
-        ImageDraw.Draw(columns).rectangle((168, 0, 348, 142), fill=255)
-        columns = columns.filter(ImageFilter.GaussianBlur(10))
-        fade = Image.composite(logo, side, columns)
-        canvas.paste(strip, (0, 0), fade)
-
         columns, rows = card.columns, len(card.cells) // card.columns
-        cell_w, label_h, cell_h, left, top = 156, 24, 124, 23, 148
-        overlay = Image.new("RGBA", SIZE, (0, 0, 0, 0))
-        odraw = ImageDraw.Draw(overlay)
-        tints = [(255, 205, 40, 150), (50, 130, 235, 125)]
+        cell_w, label_h, cell_h, left = 156, 24, 124, 23
+        hero = assets.hero
+        if hero is not None:
+            # The post's header image is shown whole, full width and un-blurred, at the top. The logo and the Day 1 / Day 2
+            # sprite clusters sit in a strip directly beneath it so nothing covers the artwork.
+            hero_h = min(self.year_end_hero_max_height, round(W * hero.height / hero.width))
+            header_h = hero_h + ROUNDUP_STRIP_H
+        else:
+            header_h = HEADER_H
+        top = header_h + 4
+        height = top + rows * (label_h + cell_h) + PAD
+        if hero is not None:
+            canvas = self._hero_cover((W, height), hero)  # soft, darkened copy as the backdrop behind the strip and grid
+            canvas.paste(ImageOps.fit(hero.convert("RGB"), (W, hero_h), Image.LANCZOS), (0, 0))
+            strip = ((6, hero_h + 6, 190, hero_h + ROUNDUP_STRIP_H - 4), (324, hero_h + 6, 508, hero_h + ROUNDUP_STRIP_H - 4))
+            self._header(canvas, replace(assets, hero=None), logo_y=hero_h + 4, boxes=strip, pill_y=hero_h + 6, logo_scale=0.78)
+        else:
+            canvas = self._background((W, height), RenderAssets(), (70, 84, 104))
+            self._header(canvas, assets)
+        colours = YEAR_END_COLOURS
         for index in range(len(card.cells)):
             col, row = index % columns, index // columns
             x0, y0 = left + col * cell_w, top + row * (label_h + cell_h) + label_h
-            odraw.rectangle((x0, y0, x0 + cell_w, y0 + cell_h), fill=tints[(row + col) % 2], outline=(0, 0, 0, 190), width=2)
-        canvas.alpha_composite(overlay)
+            self._cell(canvas, (x0, y0, x0 + cell_w, y0 + cell_h), colours[(row + col) % 2])
 
         draw = ImageDraw.Draw(canvas)
-        line_font, small_font, big_font = _font("Helvetica-Bold.ttf", 18), _font("Helvetica-Bold.ttf", 16), _font("DejaVuSansMono.ttf", 32)
+        line_font, small_font, tag_font = lato(19), lato(17), lato(27)
         for index, cell in enumerate(card.cells):
             col, row = index % columns, index // columns
             x0, y0 = left + col * cell_w, top + row * (label_h + cell_h) + label_h
             cx, cy = x0 + cell_w // 2, y0 + cell_h // 2
             sprite = assets.cell_sprites.get(index)
             if sprite is not None:
-                ghost = outline(fit(sprite, cell_w - 14, cell_h - 8), 0.55) if self.silhouette_style == "outline" else silhouette(fit(sprite, cell_w - 14, cell_h - 8), 0.2)
-                canvas.alpha_composite(ghost, (cx - ghost.width // 2, cy - ghost.height // 2))
+                art = fit(sprite, cell_w - 14, cell_h - 8)
+                ghost = silhouette(art, 0.2) if self.silhouette_style == "fill" else outline(art, 0.9)
+                put_centered(canvas, ghost, cx, cy)
             if cell.label:
-                font = _fit_font(draw, cell.label, "Helvetica-Bold.ttf", 16, cell_w - 6)
-                _text(draw, (cx, y0 - label_h // 2), cell.label, font)
+                font = fit_font(draw, [cell.label], cell_w - 6, start=17)
+                text(draw, (cx, y0 - label_h // 2), cell.label, font, weight=0)
             first, extras = cell.lines[0], cell.lines[1:]
-            _text(draw, (cx, cy - (14 if extras else 0)), first, line_font)
+            text(draw, (cx, cy - (14 if extras else 0)), first, line_font)
             for extra in extras:
                 if len(extra) == 1:
-                    _text(draw, (cx, cy + 22), extra, big_font)
+                    put_centered(canvas, fit(gender_icon(extra), 36, 36), cx, cy + 24)
+                elif is_tag(extra):
+                    text(draw, (cx, cy + 20), extra, tag_font, fill=clue_fill(extra))
                 else:
-                    _text(draw, (cx, cy + 18), extra, small_font)
-
-        if assets.title:
-            _text(draw, (SIZE[0] // 2, 777), assets.title, _fit_font(draw, assets.title, "Helvetica-Bold.ttf", 24, 470))
-            _text(draw, (SIZE[0] // 2, 803), "Weather-boosted catches start at level 6", _font("Helvetica-Bold.ttf", 13))
+                    text(draw, (cx, cy + 18), extra, small_font, fill=clue_fill(extra))
         return canvas

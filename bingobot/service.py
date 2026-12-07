@@ -7,7 +7,9 @@ through asyncio.to_thread.
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
+import secrets
 import logging
 import re
 from dataclasses import dataclass
@@ -15,21 +17,98 @@ from pathlib import Path
 
 import yaml
 
+from PIL import Image
+
 from .cards import Card, CardError, CardGenerator
 from .imaging.base import ImageGenerator, RenderAssets
-from .imaging.icons import IconProvider, normalise_uicons_base
+from .imaging.colours import DEFAULT_COLOURS, dominant_colour
+from .imaging.icons import IconProvider, normalise_uicons_base, type_icon
 from .models import PokemonRef, Theme
 from .scraping.base import ScrapedEvent, Scraper
 from .scraping.names import NameResolver
 from .scraping.http import HttpError, NotFoundError
+from .entries import PENDING_GROUP, REVIEW, VERIFIED, EntryBook, Placement, format_results, medal_for_rank, format_time
+from .retention import Retention, purge_date
+from .staff import StaffRegistry
 from .stats.gamemaster import StatsProvider
+from .verify.judge import PendingSquare, SquareSpec, Verdict, judge_group, judge_pokemon, squares_from_card
+from .verify.screens import ScreenReader
 from .store import JsonStore
 
 log = logging.getLogger(__name__)
 
 
+MAX_HEADER_SPRITES = 9
+
+
 class ServiceError(Exception):
     """A problem worth telling the user about in plain words."""
+
+
+class NotJoinedError(ServiceError):
+    """The member hasn't opted in to the active event."""
+
+
+@dataclass
+class JoinResult:
+    theme: Theme
+    newly_joined: bool
+
+
+@dataclass
+class Completion:
+    user_id: int
+    rank: int
+    medal: str
+    complete_at: int
+    draw: bool
+
+
+@dataclass
+class ReviewRequest:
+    review_id: str
+    user_id: int
+    stage: str  # "pokemon" | "group"
+    square_label: str
+    reason: str
+
+
+@dataclass
+class Outcome:
+    kind: str  # rejected | unclear | pending | review | verified | waiting
+    message: str
+    review: ReviewRequest | None = None
+    reviews: list[ReviewRequest] | None = None
+    completed: Completion | None = None
+
+
+@dataclass
+class DecisionOutcome:
+    user_id: int
+    approved: bool
+    message: str
+    completed: Completion | None = None
+
+
+@dataclass
+class ProgressRow:
+    index: int
+    label: str
+    status: str  # open | pending_group | review | verified
+    note: str = ""
+
+
+@dataclass
+class Progress:
+    theme: Theme
+    rows: list[ProgressRow]
+    complete_at: int | None
+
+
+@dataclass
+class PurgeResult:
+    messages: list[tuple[int, int, int]]  # (guild, channel, message) to delete
+    events_removed: list[tuple[int, str]]
 
 
 @dataclass
@@ -68,6 +147,8 @@ class BingoService:
         messages: dict | None = None,
         form_ids: dict[str, int] | None = None,
         today=dt.date.today,
+        ocr=None,
+        community: dict | None = None,
     ) -> None:
         self.store = store
         self.stats = stats
@@ -80,6 +161,11 @@ class BingoService:
         self.messages = messages or {}
         self.form_ids = form_ids or {}
         self._today = today
+        community = community or {}
+        self.entries = EntryBook(store)
+        self.staff = StaffRegistry(store, community)
+        self.retention = Retention(store, int(community.get("retention_days", 7)))
+        self.screens = ScreenReader(ocr)
 
     # ---- helpers ----------------------------------------------------------
     def _generator(self) -> CardGenerator:
@@ -115,6 +201,13 @@ class BingoService:
     def _theme_from_event(self, event: ScrapedEvent) -> Theme:
         resolver = self._resolver()
         pokemon = [resolver.resolve(p.name, p.bonus) for p in event.pokemon]
+        # Weekday names on the news page become "Day 1" / "Day 2" in order of first appearance.
+        days: list[str] = []
+        for scraped, ref in zip(event.pokemon, pokemon):
+            if scraped.day:
+                if scraped.day not in days:
+                    days.append(scraped.day)
+                ref.day = f"Day {days.index(scraped.day) + 1}"
         if event.kind == "year_end":
             key = f"year-end-{event.year or self._today().year}"
         else:
@@ -128,6 +221,8 @@ class BingoService:
             pokemon=pokemon,
             source_url=event.url,
             updated_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            hero_url=event.hero_url,
+            event_dates=[d.isoformat() for d in event.dates],
         )
 
     def refresh_theme(self) -> RefreshResult:
@@ -141,6 +236,8 @@ class BingoService:
             p["name"] for p in previous.get("pokemon", [])
         ] != [p.name for p in theme.pokemon]
         self.store.set("theme", theme.to_dict())
+        if previous and previous.get("event_key") != theme.event_key:
+            self._archive_everywhere(previous["event_key"])
         unresolved = [p.name for p in theme.pokemon if not p.resolved]
         message = f"Theme: {theme.title} ({len(theme.pokemon)} Pokémon)."
         if unresolved:
@@ -148,7 +245,17 @@ class BingoService:
             log.warning("unresolved Pokémon", extra={"names": unresolved})
         return RefreshResult(changed, theme, message)
 
-    def set_manual_theme(self, guild_id: int, names: list[str], title: str | None, kind: str) -> Theme:
+    def set_manual_theme(
+        self,
+        guild_id: int,
+        names: list[str],
+        title: str | None,
+        kind: str,
+        evolution: str | None = None,
+        move: str | None = None,
+        move_type: str | None = None,
+        hero_url: str | None = None,
+    ) -> Theme:
         resolver = self._resolver()
         refs = [resolver.resolve(n) for n in names if n.strip()]
         if not refs:
@@ -156,6 +263,15 @@ class BingoService:
         missing = [r.name for r in refs if not r.resolved]
         if missing:
             raise ServiceError(f"I don't have stats for: {', '.join(missing)}. Check the spelling, or refresh stats.")
+        evo = None
+        if evolution:
+            evo = resolver.resolve(evolution)
+            if evo.dex is None:
+                raise ServiceError(f"I don't recognise the evolution '{evolution}'.")
+        if move_type and type_icon(move_type) is None:
+            raise ServiceError(f"'{move_type}' is not a Pokémon type.")
+        if hero_url and not hero_url.startswith("https://"):
+            raise ServiceError("The header image URL must start with https://")
         stamp = self._today().strftime("%Y-%m")
         theme = Theme(
             kind=kind,
@@ -164,6 +280,10 @@ class BingoService:
             pokemon=refs,
             updated_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             manual=True,
+            hero_url=hero_url,
+            evolution=evo,
+            move=move,
+            move_type=move_type,
         )
         self.store.set("guilds", str(guild_id), "theme", theme.to_dict())
         return theme
@@ -194,38 +314,345 @@ class BingoService:
         theme = self.theme_for(guild_id)
         if theme is None:
             raise ServiceError("There is no active bingo theme yet.")
+        self._require_joined(guild_id, theme, user_id)
         key = self._reroll_key(guild_id, theme.event_key, user_id)
         self.store.set("rerolls", key, int(self.store.get("rerolls", key, default=0)) + 1)
 
     def _icon(self, base: str, ref: PokemonRef | None, shiny: bool = False):
         return self.icons.get(base, ref, shiny) if ref else None
 
-    def render_card(self, guild_id: int, user_id: int) -> RenderedCard:
+    def render_card(self, guild_id: int, user_id: int, extended: bool = False) -> RenderedCard:
         theme = self.theme_for(guild_id)
         if theme is None:
             raise ServiceError("There is no active bingo theme yet. An admin can set one with /bingo theme set.")
+        self._require_joined(guild_id, theme, user_id)
         base = self.uicons_for(guild_id)
         generator = self._generator()
+        card = self._card_for(guild_id, user_id, theme, generator)
+        assets = self._assets_for(base, theme, card, generator, extended)
+        return RenderedCard(self.renderer.generate(card, assets, extended=extended), card, theme)
+
+    # ---- opt-in ------------------------------------------------------------------------------------
+    def _require_joined(self, guild_id: int, theme: Theme, user_id: int) -> None:
+        if not self.entries.is_joined(guild_id, theme.event_key, user_id):
+            raise NotJoinedError(f"No card yet: join this event first with `/bingo join` ({theme.title}).")
+
+    def _card_for(self, guild_id: int, user_id: int, theme: Theme, generator: CardGenerator) -> Card:
         reroll = int(self.store.get("rerolls", self._reroll_key(guild_id, theme.event_key, user_id), default=0))
         try:
-            card = generator.generate(theme, guild_id, user_id, self.seed_salt, reroll)
+            return generator.generate(theme, guild_id, user_id, self.seed_salt, reroll)
         except CardError as error:
             raise ServiceError(str(error)) from error
+
+    def join(self, guild_id: int, user_id: int, now: dt.datetime | None = None) -> JoinResult:
+        """Opt a member in to the active event only. Nothing carries over to later months."""
+        theme = self.theme_for(guild_id)
+        if theme is None:
+            raise ServiceError("There is no active bingo theme yet. Ask an admin to set one with /bingo theme set.")
+        now = now or dt.datetime.now(dt.timezone.utc)
+        ends = theme.ends_on
+        today = self._today()
+        meta = {
+            "title": theme.title,
+            "kind": theme.kind,
+            "ends_on": ends.isoformat() if ends else None,
+            "month": (ends or today).strftime("%Y-%m"),
+            "purge_after": purge_date(ends, today, self.retention.days).isoformat(),
+        }
+        newly = self.entries.join(guild_id, theme.event_key, user_id, now.isoformat(timespec="seconds"), meta)
+        return JoinResult(theme, newly)
+
+    # ---- asset assembly -----------------------------------------------------------------------
+    def _assets_for(self, base: str, theme: Theme, card: Card, generator: CardGenerator, extended: bool) -> RenderAssets:
         refs = {p.key: p for p in theme.pokemon if p.key}
         assets = RenderAssets()
-        if card.layout == "monthly":
-            key = next(c.key for c in card.cells if c.key)
-            ref = refs[key]
-            assets.sprite = self._icon(base, ref)
-            assets.shiny = self._icon(base, ref, shiny=True)
-            assets.cp_table = generator.cp_table(key)
-        else:
+        if card.layout == "year_end":
             cache: dict[str, object] = {}
             for index, cell in enumerate(card.cells):
                 if cell.key not in cache:
                     cache[cell.key] = self._icon(base, refs.get(cell.key))
                 if cache[cell.key] is not None:
                     assets.cell_sprites[index] = cache[cell.key]
-            year = re.search(r"(\d{4})", theme.event_key)
-            assets.title = f"{year.group(1)} Community Day Roundup" if year else theme.title
-        return RenderedCard(self.renderer.generate(card, assets), card, theme)
+            self._year_end_header(base, theme, assets)
+            if theme.hero_url:
+                assets.hero = self.icons.fetch_image(theme.hero_url)  # blurred backdrop on the roundup card
+            return assets
+
+        featured = [refs[k] for k in card.keys]
+        normals = [self._icon(base, ref) for ref in featured]
+        if len(featured) == 1:
+            shiny = self._icon(base, featured[0], shiny=True) or normals[0]
+            if normals[0] is not None:
+                assets.left, assets.right, assets.centre = [normals[0]], [shiny], [normals[0]]
+            # Shiny colour on the even squares, normal colour on the odd ones (grey/orange on Geodude).
+            if normals[0] is not None and shiny is not None:
+                assets.colours = [dominant_colour(shiny), dominant_colour(normals[0])]
+            if theme.hero_url:
+                assets.hero = self.icons.fetch_image(theme.hero_url)
+            if assets.hero is not None:
+                if theme.evolution is not None:
+                    assets.evolution = self._icon(base, theme.evolution)
+                if theme.move:
+                    assets.move_name, assets.move_icon = theme.move, self.icons.type_icon(base, theme.move_type)
+        else:  # a form and its original, or any multi-Pokémon day: each side shows its own Pokémon
+            sprites = [n for n in normals if n is not None]
+            half = (len(sprites) + 1) // 2
+            assets.left, assets.right, assets.centre = sprites[:half], sprites[half:], sprites
+            assets.colours = [dominant_colour(n) if n is not None else c for n, c in zip(normals, DEFAULT_COLOURS)]
+        if extended:
+            assets.cp_tables = [generator.cp_table(k) for k in card.keys]
+            if len(card.keys) >= 2:
+                species = self.stats.get().species
+                assets.type_icons = [
+                    self.icons.type_icon(base, species[k].types[0]) if species[k].types else None for k in card.keys[:2]
+                ]
+        return assets
+
+    def _year_end_header(self, base: str, theme: Theme, assets: RenderAssets) -> None:
+        """The whole line-up in the header: Day 1 on the left, Day 2 on the right (or halves if no days)."""
+        pool = [p for p in theme.pokemon if p.resolved]
+        days = sorted({p.day for p in pool if p.day})
+        if len(days) >= 2:
+            groups = [[p for p in pool if p.day == days[0]], [p for p in pool if p.day and p.day != days[0]]]
+            assets.day_labels = (days[0], days[1])
+        else:
+            half = (len(pool) + 1) // 2
+            groups = [pool[:half], pool[half:]]
+        pick = lambda group: [i for i in (self._icon(base, p) for p in group[:MAX_HEADER_SPRITES]) if i is not None]  # noqa: E731
+        assets.left, assets.right = pick(groups[0]), pick(groups[1])
+
+
+    # ---- checklist, submissions and reviews -----------------------------------------------------
+    def _context(self, guild_id: int, user_id: int):
+        theme = self.theme_for(guild_id)
+        if theme is None:
+            raise ServiceError("There is no active bingo theme yet.")
+        self._require_joined(guild_id, theme, user_id)
+        generator = self._generator()
+        card = self._card_for(guild_id, user_id, theme, generator)
+        return theme, card, squares_from_card(card, self.stats.get())
+
+    def _event_days(self, theme: Theme) -> list[dt.date] | None:
+        return [dt.date.fromisoformat(d) for d in theme.event_dates] or None
+
+    def _need_reader(self) -> None:
+        if not self.screens.available:
+            raise ServiceError(
+                "Screenshot checking isn't switched on for this bot yet: the host needs Tesseract (see the README). "
+                "Ask an admin."
+            )
+
+    def progress(self, guild_id: int, user_id: int) -> Progress:
+        theme, card, specs = self._context(guild_id, user_id)
+        saved = self.entries.squares(guild_id, theme.event_key, user_id)
+        rows = []
+        for spec in specs:
+            entry = saved.get(spec.index, {})
+            rows.append(ProgressRow(spec.index, spec.label, entry.get("status", "open"), entry.get("reason", "")))
+        return Progress(theme, rows, self.entries.complete_at(guild_id, theme.event_key, user_id))
+
+    def _completion(self, guild_id: int, theme: Theme, user_id: int, total: int) -> Completion | None:
+        at = self.entries.finish_if_done(guild_id, theme.event_key, user_id, total)
+        if at is None:
+            return None
+        placements = self.entries.rankings(guild_id, theme.event_key)
+        mine = next(p for p in placements if p.user_id == user_id)
+        draw = sum(1 for p in placements if p.rank == mine.rank) > 1
+        return Completion(user_id, mine.rank, medal_for_rank(mine.rank), at, draw)
+
+    def _new_review(self, guild_id: int, theme: Theme, user_id: int, stage: str, spec: SquareSpec, reason: str, at_ms: int) -> ReviewRequest:
+        review_id = secrets.token_hex(4)
+        self.store.set("reviews", str(guild_id), review_id, {
+            "user_id": user_id, "event_key": theme.event_key, "stage": stage, "square": spec.index,
+            "reason": reason, "status": "open", "at": at_ms,
+        })
+        return ReviewRequest(review_id, user_id, stage, spec.label, reason)
+
+    def submit_pokemon(self, guild_id: int, user_id: int, image: Image.Image, submitted_ms: int) -> Outcome:
+        """One Pokémon's own page (appraisal open if possible). Looks for the square it fits; the group image confirms it."""
+        self._need_reader()
+        theme, card, specs = self._context(guild_id, user_id)
+        saved = self.entries.squares(guild_id, theme.event_key, user_id)
+        open_specs = [s for s in specs if s.index not in saved]
+        verdict: Verdict = judge_pokemon(self.screens.appraisal(image), open_specs, self._event_days(theme))
+        spec = next((s for s in specs if s.index == verdict.square), None)
+        if verdict.outcome == "reject":
+            return Outcome("rejected", f"\u274C {verdict.reason}")
+        if verdict.outcome == "review" and spec is None:
+            return Outcome("unclear", f"\u2753 {verdict.reason} Please send a clearer screenshot of the Pokémon's page.")
+        if verdict.outcome == "review":
+            review = self._new_review(guild_id, theme, user_id, "pokemon", spec, verdict.reason, submitted_ms)
+            self.entries.put_square(guild_id, theme.event_key, user_id, spec.index, {
+                "status": REVIEW, "stage": "pokemon", "cps": verdict.cps, "submitted_at": submitted_ms,
+                "reason": verdict.reason, "review_id": review.review_id})
+            return Outcome("review", f"\U0001F50E I'm not sure about this one ({verdict.reason}). Staff will take a look.", review)
+        self.entries.put_square(guild_id, theme.event_key, user_id, spec.index, {
+            "status": PENDING_GROUP, "cps": verdict.cps, "submitted_at": submitted_ms})
+        return Outcome("pending", f"\u2705 Square {spec.index + 1} ({spec.label}) looks good. Now send your group image to confirm it was caught today.")
+
+    def submit_group(self, guild_id: int, user_id: int, image: Image.Image, submitted_ms: int) -> Outcome:
+        """The Pokémon list screenshot: confirms same-day catches and that CPs weren't changed by levelling up."""
+        self._need_reader()
+        theme, card, specs = self._context(guild_id, user_id)
+        by_index = {s.index: s for s in specs}
+        saved = self.entries.squares(guild_id, theme.event_key, user_id)
+        pending = [
+            PendingSquare(i, entry.get("cps", []), by_index[i].low, by_index[i].high)
+            for i, entry in sorted(saved.items()) if entry.get("status") == PENDING_GROUP and i in by_index
+        ]
+        if not pending:
+            return Outcome("waiting", "You have no Pokémon waiting for a group image. Send each Pokémon's page with `/bingo submit pokemon` first.")
+        group = self.screens.group(image)
+        if not group.cells:
+            return Outcome("unclear", "\u2753 I couldn't read any Pokémon in that image. Send the Pokémon list screenshot (the one with the CP numbers).")
+        result = judge_group(group, pending)
+        reviews = []
+        for index in result.verified:
+            entry = saved[index]
+            self.entries.put_square(guild_id, theme.event_key, user_id, index, {**entry, "status": VERIFIED, "evidence_at": submitted_ms})
+        for index, reason in result.review:
+            review = self._new_review(guild_id, theme, user_id, "group", by_index[index], reason, submitted_ms)
+            self.entries.put_square(guild_id, theme.event_key, user_id, index, {
+                **saved[index], "status": REVIEW, "stage": "group", "reason": reason, "group_at": submitted_ms, "review_id": review.review_id})
+            reviews.append(review)
+        completed = self._completion(guild_id, theme, user_id, len(specs))
+        parts = []
+        if result.verified:
+            parts.append(f"\u2705 Verified: " + ", ".join(f"square {i + 1}" for i in result.verified))
+        if result.review:
+            parts.append(f"\U0001F50E Sent to staff: " + ", ".join(f"square {i + 1}" for i, _ in result.review))
+        if result.unmatched:
+            parts.append("Not in this image yet: " + ", ".join(f"square {i + 1}" for i in result.unmatched))
+        kind = "verified" if result.verified else ("review" if reviews else "waiting")
+        return Outcome(kind, "\n".join(parts), reviews=reviews or None, completed=completed)
+
+    def attach_review_message(self, guild_id: int, review_id: str, channel_id: int, message_id: int) -> None:
+        review = self.store.get("reviews", str(guild_id), review_id)
+        if review is None:
+            return
+        review.update({"channel": channel_id, "message": message_id})
+        self.store.set("reviews", str(guild_id), review_id, review)
+        after = self.entries.meta(guild_id, review["event_key"]).get("purge_after")
+        if after:
+            self.retention.track(guild_id, channel_id, message_id, dt.date.fromisoformat(after))
+
+    def review_for_message(self, guild_id: int, message_id: int) -> tuple[str, dict] | None:
+        for review_id, review in (self.store.get("reviews", str(guild_id), default={}) or {}).items():
+            if review.get("message") == message_id:
+                return review_id, review
+        return None
+
+    def decide_review(self, guild_id: int, review_id: str, approve: bool, staff_id: int, role_ids: list[int], is_admin: bool) -> DecisionOutcome:
+        if not self.staff.is_staff(guild_id, staff_id, role_ids, is_admin):
+            raise ServiceError("Only staff can approve or reject submissions. An admin can add you with /bingo staff add.")
+        review = self.store.get("reviews", str(guild_id), review_id)
+        if review is None or review.get("status") != "open":
+            raise ServiceError("That review has already been decided (or has expired).")
+        user_id, event_key, index = int(review["user_id"]), review["event_key"], int(review["square"])
+        entry = self.entries.squares(guild_id, event_key, user_id).get(index)
+        review.update({"status": "approved" if approve else "rejected", "decided_by": staff_id})
+        self.store.set("reviews", str(guild_id), review_id, review)
+        if entry is None or entry.get("status") != REVIEW:
+            return DecisionOutcome(user_id, approve, "That square has changed since; nothing to do.")
+        completed = None
+        if not approve:
+            self.entries.clear_square(guild_id, event_key, user_id, index)
+            return DecisionOutcome(user_id, False, f"Square {index + 1} was not accepted. They can submit another Pokémon for it.")
+        if review["stage"] == "pokemon":  # eligible, but the group image still has to confirm it
+            # Staff vouched for it, so the doubtful CP reading is dropped: any CP in the square's range will match.
+            self.entries.put_square(guild_id, event_key, user_id, index, {**entry, "status": PENDING_GROUP, "cps": []})
+            return DecisionOutcome(user_id, True, f"Square {index + 1} approved. It now needs the group image.")
+        self.entries.put_square(guild_id, event_key, user_id, index, {**entry, "status": VERIFIED, "evidence_at": entry.get("group_at", review["at"])})
+        theme = self.theme_for(guild_id)
+        total = len(squares_from_card(self._card_for(guild_id, user_id, theme, self._generator()), self.stats.get())) if theme else 0
+        if theme and theme.event_key == event_key:
+            completed = self._completion(guild_id, theme, user_id, total)
+        return DecisionOutcome(user_id, True, f"Square {index + 1} approved.", completed)
+
+    # ---- staff --------------------------------------------------------------------------------------
+    def staff_add(self, guild_id: int, kind: str, target_id: int) -> bool:
+        return self.staff.add(guild_id, kind, target_id)
+
+    def staff_remove(self, guild_id: int, kind: str, target_id: int) -> bool:
+        return self.staff.remove(guild_id, kind, target_id)
+
+    # ---- standings ----------------------------------------------------------------------------------
+    def results(self, guild_id: int, mention=lambda uid: f"<@{uid}>") -> str:
+        theme = self.theme_for(guild_id)
+        if theme is None:
+            raise ServiceError("There is no active bingo theme yet.")
+        placements = self.entries.rankings(guild_id, theme.event_key)
+        text = format_results(theme.title, placements, mention, len(self.entries.users(guild_id, theme.event_key)))
+        return text + ("\n(Standings are provisional until the event ends: staff approvals can still change them.)" if placements else "")
+
+    def winners(self, guild_id: int, month: str | None = None, mention=lambda uid: f"<@{uid}>") -> str:
+        items = self.entries.archived(guild_id, month)
+        if not items:
+            return "No finished events to show yet." if not month else f"No results archived for {month}."
+        return "\n\n".join(format_results(w["title"], EntryBook.placements_of(w), mention, w.get("entrants")) for w in items)
+
+    def _archive_everywhere(self, old_event_key: str) -> None:
+        now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        for guild in self.entries.guilds():
+            meta = self.entries.meta(guild, old_event_key)
+            if meta:
+                self.entries.archive(guild, old_event_key, meta.get("title", old_event_key), meta.get("month", now[:7]), now)
+
+    # ---- housekeeping -------------------------------------------------------------------------------
+    def purge(self, today: dt.date | None = None) -> PurgeResult:
+        """Delete expired checklists/review records; list tracked Discord messages that are due for deletion."""
+        today = today or self._today()
+        removed = self.retention.purge_expired_data(self.entries, today)
+        return PurgeResult(self.retention.due(today), removed)
+
+    def confirm_deleted(self, guild_id: int, message_id: int) -> None:
+        self.retention.forget(guild_id, message_id)
+
+    # ---- helpers for the Discord layer ----------------------------------------------------------
+    MAX_SCREENSHOT_BYTES = 12 * 1024 * 1024
+    MAX_SCREENSHOT_PIXELS = 40_000_000
+
+    @classmethod
+    def load_screenshot(cls, data: bytes) -> Image.Image:
+        """Decode an uploaded screenshot in memory (never written to disk), refusing oversized or non-image files."""
+        if len(data) > cls.MAX_SCREENSHOT_BYTES:
+            raise ServiceError("That file is too large. Screenshots up to 12 MB are fine.")
+        try:
+            with Image.open(io.BytesIO(data)) as probe:
+                if probe.width * probe.height > cls.MAX_SCREENSHOT_PIXELS:
+                    raise ServiceError("That image is too large to read. Send an ordinary phone screenshot.")
+                if min(probe.size) < 300:
+                    raise ServiceError("That image is too small to read. Send a full phone screenshot.")
+                probe.load()
+                return probe.convert("RGB")
+        except ServiceError:
+            raise
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            raise ServiceError("I couldn't open that as an image. Please attach a screenshot (PNG or JPEG).") from error
+
+    def congratulation(self, guild_id: int, completed: Completion, mention: str) -> str:
+        theme = self.theme_for(guild_id)
+        title = theme.title if theme else "the event"
+        place = {1: "1st", 2: "2nd", 3: "3rd"}.get(completed.rank, f"{completed.rank}th")
+        draw = " (a draw!)" if completed.draw else ""
+        verb = f"**{place}** so far{draw}" if completed.rank <= 3 else "a **finisher**"
+        return (f"{completed.medal} Congratulations {mention}! You completed **{title}**: {verb}, finished {format_time(completed.complete_at)}. "
+                "Standings are provisional until the event ends.")
+
+    @staticmethod
+    def format_progress(progress: Progress) -> str:
+        icons = {"verified": "\u2705", "pending_group": "\u23F3", "review": "\U0001F50E", "open": "\u2B1C"}
+        notes = {"pending_group": " (waiting for your group image)", "review": " (with staff)"}
+        done = sum(1 for r in progress.rows if r.status == "verified")
+        lines = [f"**{progress.theme.title}**: {done}/{len(progress.rows)} verified"]
+        lines += [f"{icons.get(r.status, '\u2B1C')} Square {r.index + 1}: {r.label}{notes.get(r.status, '')}" for r in progress.rows]
+        if progress.complete_at:
+            lines.append(f"\U0001F3C1 Card complete: {format_time(progress.complete_at)}")
+        return "\n".join(lines)
+
+    def staff_list(self, guild_id: int) -> tuple[set[int], set[int]]:
+        return self.staff.roles(guild_id), self.staff.users(guild_id)
+
+    def staff_mentions(self, guild_id: int) -> str:
+        roles, users = self.staff_list(guild_id)
+        return " ".join([f"<@&{r}>" for r in sorted(roles)] + [f"<@{u}>" for u in sorted(users)])

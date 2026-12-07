@@ -19,6 +19,9 @@ Clembot (a Meowth fork) is a general Pokémon GO community bot. Only its Communi
 - **Minimum CP is a level-6 Pokémon** (weather boosting). The old generator could draw levels as low as 2.
 - **Per-user cards are deterministic** (seeded) instead of random-and-stored. Admins can re-roll one member's card.
 - **Gender squares follow Game Master ratios** instead of fixed lists; genderless species get no gender clue.
+- **Size clues are bare tags** (`XS`, `XL`), with no "Height ="/"Weight =" wording. **XXS / XXL "chase" tags** can only appear on the
+  height clue (they only apply to height in the game), about 10% of height clues by default, drawn in gold. Odds are `size_weights` in
+  `config/squares.yaml`. Because the size roll changed, seeded cards differ from earlier builds of this project.
 - **Uniform square text** (`CP: 116-122`), centred, with a dark outline for legibility on the lighter generic template.
 - **Year-end layout is new:** 3 across by 4 down, one Pokémon per square with its name above, drawn from the scraped pool per user.
   (Clembot's December cards used a fixed 3×3 with a hand-drawn template.)
@@ -28,6 +31,27 @@ Clembot (a Meowth fork) is a general Pokémon GO community bot. Only its Communi
 - The blank footer bar was then removed as well. Cards now end 6px below the CP table (5px clear, plus the tail of the "y" in
   "Get Bonus Candy"), in the template's own background tones, which matches the table's ~5px side margins. Card size is now
   514×816. The year-end card's generated gradient simply ends at the same height.
+
+### Design update (from the supplied PSDs and workflow example)
+- **Lato** for all text; the supplied **logo**; **type icons** (18). `Helvetica-Bold.ttf` and the old baked `bingo.png` template are gone.
+- **Compact cards by default** (everything under the squares removed). **Extended mode** regenerates the CP section: stripes and
+  highlights tinted from the Pokémon's colours, and the "Mega Evolve / Same Typing / Get Bonus Candy" block re-centred on the Lvl 35 text.
+- **Squares tinted from the sprites** (shiny colour on even squares and the centre, normal colour on odd ones).
+- **Multi-Pokémon days:** squares alternate between the featured Pokémon; two CP columns with type icons in extended mode.
+- **Year-end header:** Day 1 / Day 2 sprite clusters with pills; outline art in the squares; the title block under the grid was removed.
+- **Hero header** from the news post, with optional evolution + charge-move box (theme fields).
+- PM2 config (`ecosystem.config.js`).
+
+### Verification, opt-in and results
+- **Opt-in:** `/bingo join` gives a card for the current event only; nothing carries over to later months.
+- **Screenshot verification (OCR):** a per-square checklist: Pokémon page (CP, species, XXL/XXS badge, gender, caught date) then group image
+  (same CP + blue same-day glow). Conservative: sure rejections only; anything doubtful goes to staff.
+- **Staff review** with persistent Approve/Reject buttons; staff set by role or individual person (`/bingo staff`) or in `config/community.yaml`.
+- **Results:** completion time = last evidence submission; equal timestamps draw; 🥇🥈🥉🏅; per-event archive and `/bingo winners`.
+- **Clean-up:** screenshots handled in memory; temp files swept; review messages deleted a week after the event; event data purged after
+  `retention_days`; logs rotate with a size limit and are gzip-compressed.
+- Gender squares use the supplied round icons; the roundup card shows the blog header whole and sharp at the top (with a soft copy as the backdrop); type icons come from the UICONS repo
+  (`type/1.png`...`18.png`) with the bundled set as a fallback; dual-day extended mode re-centres the bonus block.
 
 ### Added
 Stats from any Game Master URL (ordered fallbacks, validation, cache, bundled snapshot); news-page scraper with robots.txt, rate

@@ -7,6 +7,8 @@ import logging
 import re
 import unicodedata
 
+from urllib.parse import urljoin
+
 from bs4 import BeautifulSoup
 
 from .base import ScrapedEvent, ScrapedPokemon
@@ -41,6 +43,33 @@ def _title(soup: BeautifulSoup) -> str:
     return _clean_title(soup.title.get_text(strip=True)) if soup.title else ""
 
 
+def _hero_url(soup: BeautifulSoup, page_url: str) -> str | None:
+    for attrs in ({"property": "og:image"}, {"name": "twitter:image"}):
+        meta = soup.find("meta", attrs=attrs)
+        if meta and meta.get("content"):
+            return urljoin(page_url, meta["content"])
+    return None
+
+
+_DATE_TEXT = re.compile(
+    r"\b(" + "|".join(m.title() for m in MONTHS) + r")\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(\d{4}))?", re.I
+)
+
+
+def find_dates(text: str, default_year: int | None) -> list[dt.date]:
+    """'Saturday, December 12, and Sunday, December 13, 2026' -> [2026-12-12, 2026-12-13]. A missing year uses the page's."""
+    found = []
+    for month, day, year in _DATE_TEXT.findall(text):
+        y = int(year) if year else default_year
+        if y is None:
+            continue
+        try:
+            found.append(dt.date(y, MONTHS.index(month.lower()) + 1, int(day)))
+        except ValueError:
+            continue
+    return found
+
+
 def _split_names(text: str) -> list[str]:
     parts = re.split(r",|\band\b|&", text)
     return [p.strip() for p in parts if p.strip()]
@@ -62,6 +91,9 @@ def parse_page(
     level = _HEADINGS[heading.name]
 
     found: list[ScrapedPokemon] = []
+    slug_year = re.search(r"-(\d{4})(?:/|$|\?)", url)
+    page_year = int(slug_year.group(1)) if slug_year else None
+    dates: list[dt.date] = []
     day: str | None = None
     bonus_list = False
     for tag in heading.find_all_next(["h1", "h2", "h3", "h4", "p", "li"]):
@@ -73,6 +105,7 @@ def parse_page(
             continue
         text = tag.get_text(" ", strip=True)
         folded = _fold(text)
+        dates.extend(find_dates(text, page_year))
         if tag.name == "p":
             if text.startswith("*"):
                 continue
@@ -115,6 +148,8 @@ def parse_page(
         pokemon=pokemon,
         year=int(slug.group(2)) if slug else None,
         month=MONTHS.index(slug.group(1)) + 1 if slug else None,
+        hero_url=_hero_url(soup, url),
+        dates=sorted(set(dates)),
     )
 
 

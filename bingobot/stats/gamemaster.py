@@ -93,7 +93,11 @@ def parse_game_master(data, source: str = "unknown") -> StatsData:
         except (KeyError, TypeError, ValueError):
             continue
         dex, suffix = int(match.group(1)), match.group(2)
+        types = tuple(
+            t for t in (block.get("type") or block.get("type1"), block.get("type2")) if isinstance(t, str)
+        )
         species[suffix] = SpeciesStats(
+            types=types,
             key=suffix,
             dex=dex,
             species=str(block.get("uniqueId") or block.get("pokemonId") or suffix.split("_")[0]),

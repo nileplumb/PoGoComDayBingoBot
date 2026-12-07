@@ -4,6 +4,12 @@
 min_level: 6
 min_iv: 0            # IVs used for the floor CP. Set to 4 for the weather-boosted IV floor.
 
+# Size clues are shown as a bare tag (XS, XL, XXS, XXL), with no "height"/"weight" wording.
+# Relative odds below. XXL and XXS are the rare "chase" tags, drawn in gold, and only the *height*
+# clue can roll them (they only apply to height in the game); the weight clue rolls XL/XS.
+# Set XXL and XXS to 0 to go back to XL/XS only.
+size_weights: {XL: 45, XS: 45, XXL: 5, XXS: 5}
+
 # Optional: species key -> male fraction, for species the Game Master has no gender data for.
 gender_overrides: {}
 
@@ -13,7 +19,7 @@ monthly:
   # window: n           CP window may stretch n levels either side
   # spread_levels: [..] sum these levels' spreads (instead of the square's own level)
   # spread_mult: n      multiply the spread
-  # extra: weight | height | gender
+  # extra: weight | height | gender   (weight and height both show a size tag; only height can be XXL/XXS)
   cells:
     - {level: [6, 9]}
     - {level: [4, 14], window: 2, spread_levels: [12, 13, 14], spread_mult: 2, extra: weight}

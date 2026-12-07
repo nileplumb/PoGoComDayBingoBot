@@ -59,6 +59,34 @@ class ParseTests(unittest.TestCase):
             validate(broken, 400)  # too few species
 
 
+class TypeTests(unittest.TestCase):
+    def test_types_parsed_from_the_game_master(self):
+        stats = bundled_stats()
+        self.assertEqual(stats.species["SANDSHREW"].types, ("POKEMON_TYPE_GROUND",))
+        self.assertEqual(stats.species["SANDSHREW_ALOLA"].types, ("POKEMON_TYPE_ICE", "POKEMON_TYPE_STEEL"))
+        self.assertTrue(all(s.types for s in stats.species.values()))
+
+    def test_icon_numbering_matches_the_supplied_set(self):
+        from bingobot.stats.models import type_icon_id
+        order = ["normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
+                 "fire", "water", "grass", "electric", "psychic", "ice", "dragon", "dark", "fairy"]
+        self.assertEqual([type_icon_id(f"POKEMON_TYPE_{name.upper()}") for name in order], list(range(1, 19)))
+        self.assertIsNone(type_icon_id("POKEMON_TYPE_NONE"))
+
+    def test_both_legacy_and_newer_type_field_names(self):
+        raw = [{"templateId": "V0001_POKEMON_BULBASAUR", "data": {"pokemonSettings": {
+            "pokemonId": "BULBASAUR", "type": "POKEMON_TYPE_GRASS", "type2": "POKEMON_TYPE_POISON",
+            "stats": {"baseAttack": 118, "baseDefense": 111, "baseStamina": 128}}}}]
+        self.assertEqual(parse_game_master(raw).species["BULBASAUR"].types, ("POKEMON_TYPE_GRASS", "POKEMON_TYPE_POISON"))
+
+    def test_old_caches_without_types_still_load(self):
+        from bingobot.stats import StatsData
+        data = bundled_stats().to_json()
+        for entry in data["species"]:
+            entry.pop("types")
+        self.assertEqual(StatsData.from_json(data).species["SEEDOT"].types, ())
+
+
 class CpGoldenTests(unittest.TestCase):
     def test_gible_matches_card_table(self):
         stats = bundled_stats()

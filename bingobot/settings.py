@@ -22,6 +22,9 @@ class Settings:
     default_uicons_url: str | None
     log_level: str
     log_json: bool
+    log_file: str | None
+    log_max_mb: float
+    log_backups: int
 
     @classmethod
     def from_env(cls, require_token: bool = True) -> Settings:
@@ -38,4 +41,7 @@ class Settings:
             default_uicons_url=os.environ.get("BINGO_UICONS_URL") or None,
             log_level=os.environ.get("LOG_LEVEL", "INFO").upper(),
             log_json=os.environ.get("LOG_JSON", "0") == "1",
+            log_file=os.environ.get("LOG_FILE", "logs/bingo.log") or None,  # LOG_FILE= (empty) turns file logging off
+            log_max_mb=float(os.environ.get("LOG_MAX_MB", "5")),
+            log_backups=int(os.environ.get("LOG_BACKUPS", "5")),
         )

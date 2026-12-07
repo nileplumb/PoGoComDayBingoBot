@@ -11,7 +11,7 @@ from helpers import ROOT
 from stubs import StubIcons
 
 from bingobot.__main__ import build_service
-from bingobot.service import load_yaml
+from bingobot.service import NotJoinedError, load_yaml
 from bingobot.settings import Settings
 
 
@@ -21,20 +21,28 @@ class WiringTests(unittest.TestCase):
             settings = Settings(
                 discord_token="x", data_dir=Path(tmp), config_dir=ROOT / "config", user_agent="Test/1",
                 seed_salt="s", default_uicons_url=None, log_level="INFO", log_json=False,
+                log_file=None, log_max_mb=5, log_backups=5,
             )
             service = build_service(settings)
             service.icons = StubIcons()
             service.set_manual_theme(1, ["Gible"], None, "monthly")
+            service.join(1, 123)
             png = service.render_card(1, 123).png
-            self.assertEqual(Image.open(io.BytesIO(png)).size, (514, 816))
+            self.assertEqual(Image.open(io.BytesIO(png)).size, (514, 482))
+            self.assertEqual(Image.open(io.BytesIO(service.render_card(1, 123, extended=True).png)).size, (514, 816))
             service.set_manual_theme(1, ["Seedot", "Gible", "Abra", "Piplup", "Weedle", "Gastly", "Porygon", "Magikarp", "Deino", "Rhyhorn"], None, "year_end")
+            with self.assertRaises(NotJoinedError):  # a new event: nobody is opted in automatically
+                service.render_card(1, 123)
+            service.join(1, 123)
             self.assertEqual(service.render_card(1, 123).card.layout, "year_end")
 
     def test_config_files_are_valid(self):
         jobs = load_yaml(ROOT / "config/jobs.yaml")["jobs"]
-        self.assertEqual({j["kind"] for j in jobs}, {"refresh_stats", "refresh_theme"})
+        self.assertEqual({j["kind"] for j in jobs}, {"refresh_stats", "refresh_theme", "cleanup"})
         sources = load_yaml(ROOT / "config/sources.yaml")
         self.assertTrue(all(s["url"].startswith("https://") for s in sources["stats_sources"]))
+        community = load_yaml(ROOT / "config/community.yaml")
+        self.assertEqual((community["staff_role_ids"], community["staff_user_ids"], community["retention_days"]), ([], [], 7))
         rules = load_yaml(ROOT / "config/squares.yaml")
         self.assertEqual(len(rules["monthly"]["cells"]), 9)
         self.assertEqual(rules["year_end"]["columns"] * rules["year_end"]["rows"], 12)

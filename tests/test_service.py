@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from PIL import Image
 
-from helpers import ROOT
+from helpers import ROOT, fake_sprite, load_hero
 from stubs import StubHttp, StubIcons
 
 from bingobot.imaging import PillowImageGenerator
@@ -42,6 +42,11 @@ def year_event():
 
 
 class ServiceCase(unittest.TestCase):
+    def card(self, service, user, guild=1, **kw):
+        """Join (opt in) and render: cards only exist for members who opted in to the active event."""
+        service.join(guild, user)
+        return service.render_card(guild, user, **kw)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -77,7 +82,7 @@ class ThemeTests(ServiceCase):
         result = service.refresh_theme()
         self.assertIn("Frigibax", result.message)
         with self.assertRaises(ServiceError):
-            service.render_card(1, 1)  # no stats for it yet: clear message, no crash
+            self.card(service, 1)  # no stats for it yet: clear message, no crash
 
     def test_manual_override_is_per_guild(self):
         service = self.make(StubScraper([monthly_event("Gible")]))
@@ -102,35 +107,37 @@ class CardTests(ServiceCase):
     def test_monthly_card_end_to_end(self):
         service = self.make(StubScraper([monthly_event("Gible")]), today=dt.date(2027, 1, 3))
         service.refresh_theme()
-        rendered = service.render_card(1, 99)
-        self.assertEqual(Image.open(io.BytesIO(rendered.png)).size, (514, 816))
+        rendered = self.card(service, 99)
+        self.assertEqual(Image.open(io.BytesIO(rendered.png)).size, (514, 482))
         self.assertEqual({r[1:] for r in self.icons.requests}, {("Gible", False), ("Gible", True)})
         self.assertTrue(all(r[0] == UICONS for r in self.icons.requests))
-        self.assertEqual(service.render_card(1, 99).png, rendered.png)  # deterministic
+        self.assertEqual(self.card(service, 99).png, rendered.png)  # deterministic
 
-    def test_year_end_card_fetches_one_icon_per_distinct_pokemon(self):
+    def test_year_end_card_fetches_icons_for_the_squares_and_the_header_line_up(self):
         service = self.make(StubScraper([year_event()]))
         service.refresh_theme()
-        rendered = service.render_card(1, 5)
+        rendered = self.card(service, 5)
         self.assertEqual(rendered.card.layout, "year_end")
-        names = [r[1] for r in self.icons.requests]
-        self.assertEqual(len(names), len(set(names)))
         self.assertEqual(len(rendered.card.cells), 12)
+        names = {r[1] for r in self.icons.requests}
+        self.assertTrue({c.label for c in rendered.card.cells} <= names)
+        self.assertEqual(names, {"Seedot", "Rhyhorn", "Abra", "Piplup", "Charmander", "Gastly", "Porygon", "Weedle",
+                                 "Magikarp", "Alolan Vulpix", "Gible", "Deino"})  # whole line-up, not just the user's 12
 
     def test_reroll_gives_new_card_for_that_user_only(self):
         service = self.make(StubScraper([monthly_event()]), today=dt.date(2027, 1, 3))
         service.refresh_theme()
-        before_a, before_b = service.render_card(1, 1).card, service.render_card(1, 2).card
+        before_a, before_b = self.card(service, 1).card, self.card(service, 2).card
         service.reroll(1, 1)
-        self.assertNotEqual(service.render_card(1, 1).card, before_a)
-        self.assertEqual(service.render_card(1, 2).card, before_b)
+        self.assertNotEqual(self.card(service, 1).card, before_a)
+        self.assertEqual(self.card(service, 2).card, before_b)
 
     def test_guild_uicons_override_and_validation(self):
         service = self.make(StubScraper([monthly_event()]), today=dt.date(2027, 1, 3))
         service.refresh_theme()
         base = service.set_uicons(1, "https://github.com/someone/icons/tree/main/UICONS")
         self.assertEqual(base, "https://raw.githubusercontent.com/someone/icons/main/UICONS")
-        service.render_card(1, 1)
+        self.card(service, 1)
         self.assertEqual(self.icons.requests[-1][0], base)
         self.icons.get = lambda *a, **k: None  # repo without pokemon/25.png
         with self.assertRaises(ServiceError):
@@ -142,7 +149,128 @@ class CardTests(ServiceCase):
         service = self.make(StubScraper([monthly_event()]), today=dt.date(2027, 1, 3))
         service.refresh_theme()
         self.icons.get = lambda *a, **k: None
-        self.assertEqual(Image.open(io.BytesIO(service.render_card(1, 1).png)).size, (514, 816))
+        self.assertEqual(Image.open(io.BytesIO(self.card(service, 1).png)).size, (514, 482))
+        self.assertEqual(Image.open(io.BytesIO(self.card(service, 1, extended=True).png)).size, (514, 816))
+
+
+def dated_year_event():
+    """A year-end page where each name carries its weekday, as the scraper reports them."""
+    saturday = ["Seedot", "Rhyhorn", "Abra", "Piplup", "Charmander", "Gastly"]
+    sunday = ["Porygon", "Weedle", "Magikarp", "Alolan Vulpix", "Gible", "Deino"]
+    pokemon = [ScrapedPokemon(n, "Saturday") for n in saturday] + [ScrapedPokemon(n, "Sunday") for n in sunday]
+    return ScrapedEvent("Roundup", "https://x/news", "year_end", pokemon, 2026, 12)
+
+
+class DesignFeatureTests(ServiceCase):
+    def assets(self, service, extended=False, user=1):
+        theme = service.theme_for(1)
+        gen = service._generator()
+        card = gen.generate(theme, 1, user, "salt")
+        return service._assets_for(UICONS, theme, card, gen, extended), card
+
+    def test_extended_is_opt_in(self):
+        service = self.make(StubScraper([monthly_event("Gible")]), today=dt.date(2027, 1, 3))
+        service.refresh_theme()
+        compact = Image.open(io.BytesIO(self.card(service, 1).png))
+        extended = Image.open(io.BytesIO(self.card(service, 1, extended=True).png))
+        self.assertEqual((compact.size, extended.size), ((514, 482), (514, 816)))
+        assets, _ = self.assets(service)
+        self.assertEqual(assets.cp_tables, [])  # no table work unless asked
+
+    def test_single_pokemon_uses_shiny_and_normal_colours(self):
+        service = self.make(StubScraper([monthly_event("Gible")]), today=dt.date(2027, 1, 3))
+        service.refresh_theme()
+        assets, card = self.assets(service)
+        self.assertEqual(len(assets.colours), 2)
+        self.assertNotEqual(assets.colours[0], assets.colours[1])  # shiny stub is gold, normal is blue
+        self.assertEqual((len(assets.left), len(assets.right), len(assets.centre)), (1, 1, 1))
+        self.assertEqual([("Gible", False), ("Gible", True)], [r[1:] for r in self.icons.requests][:2])
+
+    def test_dual_featured_day(self):
+        service = self.make()
+        service.set_manual_theme(1, ["Sandshrew", "Alolan Sandshrew"], None, "monthly")
+        assets, card = self.assets(service, extended=True)
+        self.assertEqual(card.keys, ["SANDSHREW", "SANDSHREW_ALOLA"])
+        self.assertEqual([c.key for c in card.cells[:4]], ["SANDSHREW", "SANDSHREW_ALOLA", "SANDSHREW", "SANDSHREW_ALOLA"])
+        self.assertEqual((len(assets.left), len(assets.right), len(assets.centre)), (1, 1, 2))
+        self.assertEqual(len(assets.cp_tables), 2)
+        self.assertEqual(len(assets.type_icons), 2)
+        self.assertTrue(all(icon is not None for icon in assets.type_icons))  # ground / ice
+        self.assertIsNone(assets.hero)  # no header artwork on multi-Pokémon days
+        self.assertEqual(Image.open(io.BytesIO(self.card(service, 3, extended=True).png)).size, (514, 816))
+
+    def test_three_featured_pokemon_split_across_the_header(self):
+        service = self.make()
+        service.set_manual_theme(1, ["Seedot", "Abra", "Gible"], None, "monthly")
+        assets, card = self.assets(service)
+        self.assertEqual((len(assets.left), len(assets.right)), (2, 1))
+
+    def test_hero_is_fetched_for_a_single_pokemon_and_failure_falls_back(self):
+        hero = load_hero()
+        self.icons = StubIcons(hero)
+        service = self.make()
+        service.set_manual_theme(1, ["Gible"], None, "monthly", hero_url="https://cdn.example/hero.jpg")
+        assets, _ = self.assets(service)
+        self.assertIs(assets.hero, hero)
+        self.assertEqual(self.icons.hero_requests, ["https://cdn.example/hero.jpg"])
+        self.icons.hero = None  # download failed: plain background, card still renders
+        assets, _ = self.assets(service)
+        self.assertIsNone(assets.hero)
+        self.assertEqual(Image.open(io.BytesIO(self.card(service, 1).png)).size, (514, 482))
+
+    def test_hero_is_ignored_on_dual_days_but_used_for_the_roundup(self):
+        self.icons = StubIcons(load_hero())
+        service = self.make()
+        service.set_manual_theme(1, ["Sandshrew", "Alolan Sandshrew"], None, "monthly", hero_url="https://cdn.example/h.jpg")
+        self.assertIsNone(self.assets(service)[0].hero)
+        self.assertEqual(self.icons.hero_requests, [])  # not even downloaded for a dual day
+        service.set_manual_theme(1, ["Seedot", "Rhyhorn", "Abra", "Piplup", "Weedle", "Gastly", "Porygon", "Magikarp",
+                                     "Gible", "Deino", "Magmar", "Charmander"], None, "year_end", hero_url="https://cdn.example/h.jpg")
+        assets, card = self.assets(service)
+        self.assertIsNotNone(assets.hero)  # the blog header is shown at the top of the end-of-year card too
+        self.assertEqual(self.icons.hero_requests, ["https://cdn.example/h.jpg"])
+        with_hero = Image.open(io.BytesIO(self.card(service, 1).png))
+        self.assertEqual(with_hero.size, (514, 289 + 118 + 4 + 4 * 148 + 6))  # whole 16:9 image, then the strip, then the grid
+        self.icons.hero = None
+        self.assertIsNone(self.assets(service)[0].hero)  # failed download: gradient, card still renders
+        self.assertEqual(Image.open(io.BytesIO(self.card(service, 1).png)).size, (514, 746))
+
+    def test_evolution_and_move_reach_the_renderer(self):
+        self.icons = StubIcons(load_hero())
+        service = self.make()
+        service.set_manual_theme(1, ["Seedot"], None, "monthly", evolution="Nuzleaf", move="Frenzy Plant",
+                                 move_type="grass", hero_url="https://cdn.example/hero.jpg")
+        assets, _ = self.assets(service)
+        self.assertIsNotNone(assets.evolution)
+        self.assertEqual(assets.move_name, "Frenzy Plant")
+        self.assertIsNotNone(assets.move_icon)
+        self.assertEqual(service.theme_for(1).evolution.name, "Nuzleaf")  # survives the JSON store
+
+    def test_evolution_and_move_validation(self):
+        service = self.make()
+        with self.assertRaises(ServiceError):
+            service.set_manual_theme(1, ["Gible"], None, "monthly", move="Outrage", move_type="sparkly")
+        with self.assertRaises(ServiceError):
+            service.set_manual_theme(1, ["Gible"], None, "monthly", evolution="Notamon")
+        with self.assertRaises(ServiceError):
+            service.set_manual_theme(1, ["Gible"], None, "monthly", hero_url="http://insecure.example/h.jpg")
+
+    def test_year_end_header_groups_by_day(self):
+        service = self.make(StubScraper([dated_year_event()]))
+        service.refresh_theme()
+        theme = service.theme_for(1)
+        self.assertEqual({p.day for p in theme.pokemon[:6]}, {"Day 1"})
+        self.assertEqual({p.day for p in theme.pokemon[6:]}, {"Day 2"})
+        assets, _ = self.assets(service)
+        self.assertEqual(assets.day_labels, ("Day 1", "Day 2"))
+        self.assertEqual((len(assets.left), len(assets.right)), (6, 6))
+
+    def test_year_end_without_days_splits_the_line_up_in_half(self):
+        service = self.make(StubScraper([year_event()]))
+        service.refresh_theme()
+        assets, _ = self.assets(service)
+        self.assertIsNone(assets.day_labels)
+        self.assertEqual((len(assets.left), len(assets.right)), (6, 6))
 
 
 class JobTests(ServiceCase):
@@ -179,6 +307,50 @@ class JobTests(ServiceCase):
 
         with self.assertLogs("bingobot.jobs.runner", level="ERROR"):
             self.run_job(service, {"name": "t", "kind": "refresh_theme", "announce_channel_id": 1}, announce)
+
+    def test_cleanup_deletes_due_messages_and_forgets_them(self):
+        service = self.make(StubScraper([monthly_event()]), today=dt.date(2027, 1, 3))
+        service.retention.track(1, 44, 555, dt.date(2020, 1, 1))
+        service.retention.track(1, 44, 556, dt.date(2099, 1, 1))  # not due
+        deleted = []
+
+        async def delete_message(channel_id, message_id):
+            deleted.append((channel_id, message_id))
+            return True
+
+        runner = JobRunner(service, [], delete_message=delete_message)
+        asyncio.run(runner.run_once({"name": "c", "kind": "cleanup"}))
+        self.assertEqual(deleted, [(44, 555)])
+        self.assertEqual([m for _, _, m in service.retention.due(dt.date(2100, 1, 1))], [556])
+
+    def test_cleanup_keeps_messages_it_could_not_delete_and_carries_on(self):
+        service = self.make()
+        for mid in (1, 2, 3):
+            service.retention.track(1, 44, mid, dt.date(2020, 1, 1))
+        calls = []
+
+        async def delete_message(channel_id, message_id):
+            calls.append(message_id)
+            if message_id == 1:
+                raise RuntimeError("discord is down")
+            return message_id != 2  # 2 is refused (e.g. missing permission), 3 succeeds
+
+        runner = JobRunner(service, [], delete_message=delete_message)
+        with self.assertLogs("bingobot.jobs.runner", level="ERROR"):
+            asyncio.run(runner.run_once({"name": "c", "kind": "cleanup"}))
+        self.assertEqual(calls, [1, 2, 3])  # the failure did not stop the rest
+        self.assertEqual(sorted(m for _, _, m in service.retention.due(dt.date(2100, 1, 1))), [1, 2])  # retried next time
+
+    def test_cleanup_sweeps_stray_temp_files(self):
+        import os, time, pathlib
+        service = self.make()
+        temp = pathlib.Path(self.tmp.name) / "tmp"
+        temp.mkdir()
+        stale = temp / "leftover.png"
+        stale.write_bytes(b"x")
+        os.utime(stale, (time.time() - 7200, time.time() - 7200))
+        asyncio.run(JobRunner(service, [], temp_dir=temp).run_once({"name": "c", "kind": "cleanup"}))
+        self.assertFalse(stale.exists())
 
     def test_stats_job_with_no_sources_is_a_noop(self):
         self.run_job(self.make(), {"name": "s", "kind": "refresh_stats"})

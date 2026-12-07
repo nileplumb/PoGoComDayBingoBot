@@ -14,10 +14,23 @@ from typing import Protocol
 from PIL import Image
 
 from ..models import PokemonRef
+from pathlib import Path
+
 from ..scraping.http import HttpClient, HttpError, NotFoundError
+from ..stats.models import type_icon_id
 
 log = logging.getLogger(__name__)
 _30_DAYS = 30 * 24 * 3600
+_WARNED_TYPE_REPOS: set[str] = set()
+TYPE_ICON_DIR = Path(__file__).parent / "assets" / "type_icons"
+
+
+def type_icon(type_name: str | None) -> Image.Image | None:
+    """Type icon from the bundled set. Accepts "grass", "GRASS" or "POKEMON_TYPE_GRASS"."""
+    icon_id = type_icon_id(type_name) if type_name else None
+    if icon_id is None:
+        return None
+    return Image.open(TYPE_ICON_DIR / f"{icon_id}.png").convert("RGBA")
 
 
 def normalise_uicons_base(url: str) -> str:
@@ -41,6 +54,10 @@ def normalise_uicons_base(url: str) -> str:
 
 class IconProvider(Protocol):
     def get(self, base_url: str, ref: PokemonRef, shiny: bool = False) -> Image.Image | None: ...
+
+    def fetch_image(self, url: str) -> Image.Image | None: ...
+
+    def type_icon(self, base_url: str, type_name: str | None) -> Image.Image | None: ...
 
 
 class UiconsProvider:
@@ -75,3 +92,30 @@ class UiconsProvider:
             return image
         log.warning("no icon found", extra={"pokemon": ref.name, "shiny": shiny, "base": base})
         return None
+
+    def fetch_image(self, url: str) -> Image.Image | None:
+        """Download an arbitrary image (the news post's header). Obeys robots.txt; None on any failure."""
+        try:
+            body = self.http.get_bytes(url, cache=True, respect_robots=True, ttl_s=_30_DAYS, max_bytes=15 * 1024 * 1024)
+            return Image.open(io.BytesIO(body.data)).convert("RGB")
+        except (HttpError, OSError, ValueError) as error:
+            log.warning("image fetch failed", extra={"url": url, "error": str(error)})
+            return None
+
+    def type_icon(self, base_url: str, type_name: str | None) -> Image.Image | None:
+        """Type icon from <repo>/type/<n>.png (1 normal ... 18 fairy), else the bundled set."""
+        icon_id = type_icon_id(type_name) if type_name else None
+        if icon_id is None:
+            return None
+        try:
+            body = self.http.get_bytes(
+                f"{normalise_uicons_base(base_url)}/type/{icon_id}.png",
+                cache=True, respect_robots=False, ttl_s=_30_DAYS, max_bytes=2 * 1024 * 1024,
+            )
+            return Image.open(io.BytesIO(body.data)).convert("RGBA")
+        except (HttpError, OSError, ValueError):
+            if base_url not in _WARNED_TYPE_REPOS:
+                _WARNED_TYPE_REPOS.add(base_url)
+                log.warning("type icons not found in the UICONS repo (<repo>/type/<n>.png); using the bundled set",
+                            extra={"repo": base_url})
+            return type_icon(type_name)  # repo has no type folder yet: use the bundled icons

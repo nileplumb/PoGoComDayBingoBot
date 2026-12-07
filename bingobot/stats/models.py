@@ -19,6 +19,7 @@ class SpeciesStats:
     stamina: int
     male: float | None = None
     female: float | None = None
+    types: tuple[str, ...] = ()  # Game Master names, e.g. ("POKEMON_TYPE_GROUND",)
 
     @property
     def genderless(self) -> bool:
@@ -43,10 +44,26 @@ class StatsData:
 
     @classmethod
     def from_json(cls, raw: dict) -> StatsData:
-        species = {s["key"]: SpeciesStats(**s) for s in raw["species"]}
+        species = {s["key"]: SpeciesStats(**{**s, "types": tuple(s.get("types", ()))}) for s in raw["species"]}
         return cls(
             species=species,
             cp_multipliers=list(raw["cp_multipliers"]),
             timestamp_ms=raw.get("timestamp_ms"),
             source=raw.get("source", "unknown"),
         )
+
+
+# Type icon numbering used by the supplied icon set (type_icons/<n>.png).
+TYPE_ICON_IDS = {
+    name: index
+    for index, name in enumerate(
+        ["NORMAL", "FIGHTING", "FLYING", "POISON", "GROUND", "ROCK", "BUG", "GHOST", "STEEL",
+         "FIRE", "WATER", "GRASS", "ELECTRIC", "PSYCHIC", "ICE", "DRAGON", "DARK", "FAIRY"],
+        start=1,
+    )
+}
+
+
+def type_icon_id(type_name: str) -> int | None:
+    """'POKEMON_TYPE_GROUND' -> 5"""
+    return TYPE_ICON_IDS.get(type_name.replace("POKEMON_TYPE_", "").upper())

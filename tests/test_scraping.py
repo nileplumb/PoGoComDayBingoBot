@@ -36,6 +36,14 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(event.title, "Seedot Community Day")
         self.assertEqual((event.year, event.month), (2027, 1))
 
+    def test_hero_image_url_is_taken_from_og_image_and_made_absolute(self):
+        year = parse_page((FIX / "year_end.html").read_text(), "https://pokemongo.com/news/community-day-december-2026", MARKERS)
+        monthly = parse_page((FIX / "monthly.html").read_text(), "https://pokemongo.com/news/community-day-january-2027", MARKERS)
+        self.assertEqual(year.hero_url, "https://pokemongo.com/img/roundup.jpg")
+        self.assertEqual(monthly.hero_url, "https://pokemongo.com/img/seedot.jpg")
+        html = "<h2>Featured Pokémon</h2><ul><li>Gible*</li></ul>"
+        self.assertIsNone(parse_page(html, "https://x", []).hero_url)  # fine without one
+
     def test_unrecognised_page_returns_none(self):
         self.assertIsNone(parse_page("<html><body><h2>Other</h2></body></html>", "https://x", MARKERS))
 

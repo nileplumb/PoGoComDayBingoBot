@@ -24,3 +24,16 @@ def fake_sprite(color=(70, 140, 220), size=256, shiny=False) -> Image.Image:
 
 def bundled_stats() -> StatsData:
     return StatsData.from_json(json.loads((ROOT / "bingobot/stats/snapshot.json").read_text()))
+
+
+def pixels(img: Image.Image) -> list[tuple[int, ...]]:
+    """All pixels as tuples (getdata() is deprecated in newer Pillow)."""
+    img = img.convert("RGB")
+    raw = img.tobytes()
+    return [tuple(raw[i : i + 3]) for i in range(0, len(raw), 3)]
+
+
+def load_hero() -> Image.Image:
+    """The blog header from the workflow example (downscaled), as an in-memory copy."""
+    with Image.open(ROOT / "tests/fixtures/hero_example.jpg") as im:
+        return im.copy()

@@ -20,6 +20,8 @@ class ScrapedEvent:
     pokemon: list[ScrapedPokemon] = field(default_factory=list)
     year: int | None = None
     month: int | None = None
+    hero_url: str | None = None  # og:image of the news post
+    dates: list = field(default_factory=list)  # datetime.date of each event day mentioned in the featured section
 
 
 class Scraper(Protocol):

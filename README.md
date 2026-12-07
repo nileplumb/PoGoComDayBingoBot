@@ -3,31 +3,72 @@
 A small Discord bot that does one thing: give each member a **unique, repeatable bingo card image** for the current Pokémon GO
 Community Day. Rewritten from the bingo feature of [Clembot](https://github.com/TrainingB/Clembot) (GPL-3.0, so this project is too).
 
-* **Monthly card:** the generic `bingo.png` template, normal and shiny sprites in the header, a faint outline in the free
-  square, 8 CP-range squares (some with weight/height/gender clues), and a computed CP-by-level table.
-* **Year-end card:** 3 across × 4 down, one Pokémon per square (name above, faint silhouette behind, CP range on top). Each member
-  gets a seeded draw from the year's Community Day Pokémon.
+* **Compact by default** (514×482, phone-friendly): your logo, the featured Pokémon in the header, and the 3×3 grid, with the
+  squares tinted from the Pokémon's own colours (shiny colour on the centre and corners, normal colour on the others, as on the Ageo
+  card). **Extended mode** (`/bingo card extended:true`) adds the badge, headline CPs and the CP-by-level table underneath, with the
+  bonus block centred on the Lvl 35 text.
+* **Header artwork from the news post:** for single-Pokémon days the post's own header image is cropped (between its logo and banner)
+  and used as the header and blurred background, with the logo on the left, the normal and shiny sprites either side, and an
+  optional evolution + charge-move box on the right, as in your workflow example.
+* **Several featured Pokémon** (a form and its original, e.g. Sandshrew + Alolan Sandshrew): squares alternate between them, the
+  header shows one on each side, and extended mode shows two highlighted CP columns with each Pokémon's type icon above them.
+* **Year-end card:** 3 across × 4 down in portrait, one outlined Pokémon per square (name above, CP range on top). The news post's header
+  image is shown **whole, full width and sharp at the very top** (a soft, darkened copy of it fills the background behind the grid).
+  Directly under it, the logo sits between the **Day 1** (left) and **Day 2** (right) sprite clusters, with pills, like the December 2021
+  card. Each member gets a seeded draw of 12 from the year's pool. Without a header image it falls back to the plain layout.
+* **Size clues** are bare tags (XS / XL), with XXS / XXL as rare "chase" tags on the height clue only (shown in gold; odds in
+  `config/squares.yaml`).
 * **No square ever shows a CP below a level-6 Pokémon** (weather boosting starts at level 6).
 * **Automatic theming:** the bot reads the official Pokémon GO news pages for the next Community Day's Pokémon and fetches their
   icons from a [UICONS](https://github.com/UIcons/UIcons) repository that an admin can choose.
 * **Fresh base stats** from any Game Master JSON URL you list, with fallbacks.
 
-Samples (placeholder sprites, since the dev sandbox had no network): `docs/samples/`.
+Samples (placeholder sprites, since the dev sandbox had no network): `docs/samples/`. All text is Lato (`Lato-Regular.ttf`); the
+♂/♀ symbols use DejaVu because Lato has no glyph for them.
 
 ## Quick start (self-hosted)
 
+Needs **Python 3.10 or newer** (`python3 --version`).
+
 ```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+python3 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                                   # then fill in DISCORD_TOKEN and BINGO_CONTACT
 python -m bingobot
 ```
+
+**Why a virtual environment?** It is optional, but recommended. It keeps this bot's libraries (Pillow, discord.py, ...) separate from
+the system Python, so they can't clash with other software. Recent Ubuntu/Debian releases also refuse system-wide `pip install`
+(the "externally-managed-environment" error), so a venv is the simplest way. On Ubuntu you may first need
+`sudo apt install python3-venv`. Alternatives: Docker, or `pipx`-style isolated tools; installing into the system Python is not advised.
 
 1. Create an application at <https://discord.com/developers/applications>, add a **Bot**, copy its token into `.env`.
 2. Invite it with the `bot` and `applications.commands` scopes and the permissions **Send Messages, Embed Links, Attach Files**.
    No privileged intents are needed.
 3. The bot needs only a small always-on machine (a Raspberry Pi or spare PC is plenty). **GitHub Actions cannot host it**: bots hold a
    persistent connection, and Actions jobs are short-lived. Free cloud VM tiers exist; check their current terms yourself.
+
+
+**Screenshot checking needs Tesseract** (the OCR engine) on the machine that runs the bot. Everything else works without it:
+
+```bash
+sudo apt install tesseract-ocr        # Ubuntu / Debian; macOS: brew install tesseract
+```
+
+Without it the bot says so in its log and `/bingo submit` explains that it isn't switched on.
+
+**Running it permanently with PM2** (recommended, since the bot must always be on):
+
+```bash
+npm install -g pm2
+pm2 start ecosystem.config.js        # uses .venv/bin/python -m bingobot from this folder
+pm2 save && pm2 startup              # restart on reboot (run the command pm2 prints)
+pm2 logs bingo-bot                   # set LOG_JSON=1 in .env for one JSON object per line
+```
+
+`ecosystem.config.js` points PM2 at the virtual environment's Python, so you don't need to activate it. Cron works too (`@reboot` plus a
+watchdog), but PM2 restarts the bot if it exits. Scheduled jobs (stats and theme refreshes) run inside the bot, so no extra cron entries
+are needed.
 
 ### Environment variables
 
@@ -40,15 +81,24 @@ python -m bingobot
 | `BINGO_UICONS_URL` | Default icon repository (otherwise `config/sources.yaml`) |
 | `BINGO_DATA_DIR` / `BINGO_CONFIG_DIR` | Default `data` / `config` |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`; set `LOG_JSON=1` for one JSON object per line |
+| `LOG_FILE` | Log file path (default `logs/bingo.log`; set it empty to log to the console only) |
+| `LOG_MAX_MB`, `LOG_BACKUPS` | Size limit per log file (default 5 MB) and how many compressed old files to keep (default 5) |
 
 ## Commands
 
 | Command | Who | What |
 |---|---|---|
-| `/bingo card [member]` | anyone | Show your (or another member's) card |
+| `/bingo join` | anyone | Opt in to the **current event only** and get your own card. Nothing carries over to later months |
+| `/bingo card [member] [extended]` | joined members | Show your (or another member's) card; `extended` adds the CP table section |
+| `/bingo submit pokemon image` | joined members | Send one Pokémon's page (tap *Appraise* so the caught date shows). The bot finds the square it fits |
+| `/bingo submit group image` | joined members | Send your Pokémon list screenshot; the blue glow confirms same-day catches and verifies the squares |
+| `/bingo progress` | joined members | Your checklist (private): ✅ verified, ⏳ waiting for the group image, 🔎 with staff, ⬜ open |
+| `/bingo results` | anyone | Current standings with 🥇🥈🥉 and 🏅 finishers |
+| `/bingo winners [month]` | anyone | Archived winners of finished events (`2026-12`) |
+| `/bingo staff add / remove / list` | Manage Server (`list`: anyone) | Choose the role(s) and/or individual people who can approve unsure screenshots |
 | `/bingo win` | anyone | Post your card with the submission guidelines (`config/messages.yaml`) |
 | `/bingo theme show` | anyone | Current theme |
-| `/bingo theme set pokemon:<names> [kind] [title]` | Manage Server | Override the theme for this server, e.g. `Gible` or `Alolan Vulpix, Piplup` |
+| `/bingo theme set pokemon:<names> [kind] [title] [evolution] [move] [move_type] [hero_url]` | Manage Server | Override the theme for this server, e.g. `Gible`, or `Sandshrew, Alolan Sandshrew`; the optional fields fill the hero header (evolution sprite, charge move box, news header image) |
 | `/bingo theme clear` | Manage Server | Back to the scraped theme |
 | `/bingo theme refresh` | Manage Server | Scrape the news pages now (manual trigger) |
 | `/bingo uicons url:<repo>` | Manage Server | Choose the icon repository (checks it contains `pokemon/25.png`) |
@@ -112,10 +162,13 @@ scraper: {type: other_site, url: "https://example.org/events"}
 ```
 Check a page's parse with `python tools/check_scrape.py <url>`.
 
-**Add an image template / renderer.** A different artwork with the *same* 514×816 layout: drop the PNG in and set
-`imaging: {type: pillow, template: path/to/art.png}`. A different layout needs its own geometry, so write a renderer
-(`generate(card, assets) -> bytes`) and register it in `IMAGE_GENERATORS` (`bingobot/imaging/__init__.py`), then
-`imaging: {type: mine}`. Measured pixel positions for the stock layout are constants at the top of `pillow_renderer.py`.
+**Change the look.** Colours come from the sprites themselves; the logo is `bingobot/imaging/assets/logo.png`, the font is
+`assets/fonts/Lato-Regular.ttf`, the type icons come from your UICONS repo (`<repo>/type/<n>.png`, 1 normal … 18 fairy) with the bundled `assets/type_icons/<n>.png` as a fallback
+(run `python tools/check_icons.py` to see which ones the repo actually serves; the bot logs a warning if it has to fall back), and the extended mode's badge/icons
+are `assets/icons/`. Options live under `imaging:` in `config/sources.yaml` (`silhouette_style`, `hero_top` / `hero_bottom` for the slice of
+the news header, `mirror_right`, `year_end_hero_max_height`). A different layout needs its own geometry, so write a renderer
+(`generate(card, assets, extended=False) -> bytes`), register it in `IMAGE_GENERATORS` (`bingobot/imaging/__init__.py`) and set
+`imaging: {type: mine}`. Layout constants sit at the top of `pillow_renderer.py`.
 
 **Add a scheduled job.** Declare it in `config/jobs.yaml`, for example announce a sample card whenever the theme changes:
 
@@ -130,7 +183,7 @@ A new *kind* is a few lines in `JobRunner.run_once` (`bingobot/jobs/runner.py`).
 ```bash
 python -m unittest discover -s tests
 ```
-82 tests, no network. Highlights: the CP maths reproduce all 35 values printed on the Gible card and Seedot's table on a legacy
+130 tests, no network. Highlights: the CP maths reproduce all 35 values printed on the Gible card and Seedot's table on a legacy
 sample board; every square on thousands of seeded cards respects the level-6 floor; HTTP behaviours (robots, backoff, cache,
 size cap) are exercised with a fake session.
 
@@ -150,8 +203,53 @@ fixtures, rendering of both layouts (checked visually against your Gible card), 
 * **Stale snapshot:** the bundled stats are from July 2020 (up to dex #865). Newer species (e.g. Lechonk, Frigibax) get no CP data until
   a stats source succeeds. Such Pokémon are reported as "no stats yet" and left out of cards.
 * `ruff` wasn't available, so formatting hasn't been run.
-* `Helvetica-Bold.ttf` ships in the original Clembot repo; confirm you are happy with its licence, or swap in a free font.
+* **Header artwork from the news post** was tested with the header from your workflow example, not a live download. The bot takes
+  the post's `og:image`; if a page has none (or the download fails) the card uses a colour gradient instead. The evolution + move box
+  is rendered from theme fields you set with `/bingo theme set`; scraping them from the news page is **not built**, because I have not seen
+  a real monthly page to parse.
+* **Legacy cards by hand:** the CP values in the Sandshrew and Ageo-style layouts were checked against your PSD (all of Sandshrew's
+  match). The monthly Game Master snapshot is from 2020, so newer species (like Grookey's line) need a stats refresh first.
+
+## Verification, staff review and results
+
+**How a member gets verified.** Each square is a checklist item.
+1. `/bingo join` opts the member in for the current event and shows their card.
+2. For each Pokémon they `/bingo submit pokemon` its page. The bot reads the CP, the species (from the candy label and the
+   "caught on" line, since Pokémon get renamed), the size badge (XXL/XXS), the gender icon and, if the appraisal is open, the caught
+   date, and finds a square it fits. It then waits for the group image.
+3. `/bingo submit group` with the Pokémon list. A square is verified when the same CP appears there **with the blue same-day glow**,
+   which stops a Pokémon being levelled up after the fact. A weekend event can use one group image per day.
+
+**What the bot decides alone.** It rejects only when it is sure (a different Pokémon, caught on a non-event day, a CP clearly outside
+every range). Anything unreadable or borderline (a CP one digit off, a size badge it can't read, a gender icon it has no template for,
+a Pokémon in the list without the glow) goes to **staff**: the screenshot is re-posted with Approve / Reject buttons, and the image is
+removed from Discord the moment someone decides. If it can't tell what a screenshot is at all, it simply asks for a clearer one.
+
+**Staff.** An admin runs `/bingo staff add` and picks a role or a single person: no IDs needed. IDs can also be pasted into
+`config/community.yaml`. Members with Manage Server can always approve.
+
+**Winners.** A card is complete when all its squares are verified; its time is the **submission time of the last piece of evidence**
+(not when staff clicked), so slow approvals don't cost anyone their place. Equal timestamps share a rank (a draw: 1st, 1st, 3rd).
+Standings use 🥇 🥈 🥉 and 🏅 for finishers. When a new event starts, the old event's final table is archived for `/bingo winners`.
+
+**Privacy and clean-up.**
+* Screenshots are read **in memory** and never saved by the bot. Tesseract's temporary files go to `data/tmp` and are removed after each
+  read; a cleanup job also sweeps anything older than 10 minutes.
+* The only copy is the one re-posted for staff, removed on decision; the message itself is deleted a week after the event.
+* Checklists and review records are deleted `retention_days` (default 7) after the event ends. Archived winners are kept.
+* Logs rotate at `LOG_MAX_MB`, are compressed (`bingo.log.1.gz` ...) and only `LOG_BACKUPS` are kept.
+* The bot only ever deletes its own messages, so it does not need the Manage Messages permission, and it never needs the message-content intent.
+
+**What works well and what doesn't (tested on your four screenshots).** The caught date, name and CP read reliably, the group list reads
+nine for nine with its glow, and XXL badges read in both the gold and teal styles. Where the evidence is weak the bot says "unsure"
+instead of guessing: Inteleon's CP overlaps its antenna and some resolutions blur the badge, so those go to staff. Known limits:
+* Only the **male** gender icon has a template (from your Nickit screenshot). Female icons can't be recognised yet, so ♀ squares go to staff.
+  Add `bingobot/verify/templates/female.png` (a crop of the icon, like `male.png`) and they will be automatic.
+* XL/XS clues: it is not known whether the game shows a badge for those, so a missing badge is sent to staff rather than rejected.
+* The date format on the appraisal depends on the phone ("04/12/2026" could be 4 December or 12 April); both readings are accepted.
+* Reading was tuned on four screenshots from one phone. More samples (other phones, languages, light/dark mode) will improve it.
 
 ## Licence and trademarks
 GPL-3.0 (see `LICENSE`), as required by the Clembot code this derives from. Pokémon and Pokémon GO artwork, logos and names belong
-to their owners; the header artwork in `bingo.png` is from your existing templates (the footer credit lines and the Clembot mascot have been removed from it).
+to their owners; the logo, type icons and fonts are the files you supplied (Lato is under the SIL Open Font License). The badge and small icons in extended
+mode were cut from your earlier generic template.

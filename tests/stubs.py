@@ -40,8 +40,17 @@ class StubHttp:
 
 
 class StubIcons:
-    def __init__(self) -> None:
+    def __init__(self, hero=None) -> None:
         self.requests: list[tuple[str, str, bool]] = []
+        self.hero, self.hero_requests = hero, []
+
+    def fetch_image(self, url):
+        self.hero_requests.append(url)
+        return self.hero
+
+    def type_icon(self, base_url, type_name):
+        from bingobot.imaging.icons import type_icon
+        return type_icon(type_name)
 
     def get(self, base_url, ref, shiny=False):
         self.requests.append((base_url, ref.name, shiny))

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 
 from .imaging import IMAGE_GENERATORS, UiconsProvider
 from .logging_setup import configure
+from .verify.ocr import TesseractOcr, sweep_temp, tesseract_available
 from .scraping import HttpClient
 from .scraping.pogo_news import PogoNewsScraper
 from .service import BingoService, load_yaml
@@ -21,7 +23,7 @@ def _renderer(cfg: dict):
     return IMAGE_GENERATORS[cfg.get("type", "pillow")](**options)
 
 
-def build_service(settings: Settings) -> BingoService:
+def build_service(settings: Settings, ocr=None) -> BingoService:
     cfg = settings.config_dir
     sources = load_yaml(cfg / "sources.yaml")
     http_cfg = sources.get("http", {})
@@ -56,6 +58,8 @@ def build_service(settings: Settings) -> BingoService:
         seed_salt=settings.seed_salt,
         messages=load_yaml(cfg / "messages.yaml"),
         form_ids=form_ids,
+        ocr=ocr,
+        community=load_yaml(cfg / "community.yaml"),
     )
 
 
@@ -63,11 +67,20 @@ def main() -> None:
     from .bot import BingoBot  # imported here so the rest can be used (and tested) without discord.py
 
     settings = Settings.from_env()
-    configure(settings.log_level, settings.log_json)
-    service = build_service(settings)
+    configure(settings.log_level, settings.log_json, settings.log_file, settings.log_max_mb, settings.log_backups)
+    log = logging.getLogger(__name__)
+    # Screenshots are read in memory; Tesseract's own temp files go to a private folder that is swept regularly.
+    temp_dir = settings.data_dir / "tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["TMPDIR"] = str(temp_dir.resolve())
+    sweep_temp(temp_dir, 0)
+    ocr = TesseractOcr() if tesseract_available() else None
+    if ocr is None:
+        log.warning("Tesseract not found: cards work, but /bingo submit is disabled (see README: Verification)")
+    service = build_service(settings, ocr)
     jobs = load_yaml(settings.config_dir / "jobs.yaml").get("jobs", [])
-    logging.getLogger(__name__).info("starting", extra={"jobs": len(jobs)})
-    BingoBot(service, jobs).run(settings.discord_token, log_handler=None)
+    log.info("starting", extra={"jobs": len(jobs), "screenshot_checking": ocr is not None})
+    BingoBot(service, jobs, temp_dir).run(settings.discord_token, log_handler=None)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,10 @@ from .stats.cp import cp_for_level
 from .stats.models import StatsData
 
 MALE, FEMALE = "\u2642", "\u2640"
+DEFAULT_SIZE_WEIGHTS = {"XL": 45, "XS": 45, "XXL": 5, "XXS": 5}
+CHASE_TAGS = ("XXL", "XXS")  # only the height clue can roll these
 MAX_LEVEL = 35
+MAX_FEATURED = 4  # featured Pokémon shown on one monthly card
 
 
 class CardError(Exception):
@@ -36,6 +39,7 @@ class Card:
     event_key: str
     columns: int
     cells: list[Cell]
+    keys: list[str] = field(default_factory=list)  # featured species (monthly), in display order
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -57,6 +61,16 @@ class CardGenerator:
         self.min_level = int(rules.get("min_level", 6))
         self.min_iv = int(rules.get("min_iv", 0))
         self.gender_overrides: dict[str, float] = rules.get("gender_overrides") or {}
+        weights = rules.get("size_weights") or DEFAULT_SIZE_WEIGHTS
+        usable = {name: w for name, w in weights.items() if w > 0}
+        if not usable:
+            raise ValueError("size_weights needs at least one size with a weight above 0")
+        self._height_tags = list(usable)
+        self._height_weights = list(usable.values())
+        plain = {name: w for name, w in usable.items() if name not in CHASE_TAGS}
+        # The weight clue never rolls XXL/XXS; if the config leaves nothing else, fall back to XL/XS.
+        self._weight_tags = list(plain) or ["XL", "XS"]
+        self._weight_weights = list(plain.values()) or [1, 1]
 
     # ---- CP helpers -------------------------------------------------------
     def cp(self, key: str, level: float, iv: int) -> int:
@@ -95,8 +109,11 @@ class CardGenerator:
     def _clamp_level(self, level: int) -> int:
         return max(self.min_level, min(MAX_LEVEL, level))
 
-    def _size(self, rng: random.Random) -> str:
-        return rng.choice(["XL", "XS"])
+    def _tag(self, kind: str, rng: random.Random) -> str:
+        """Size tag for a clue square. Height may roll the rare XXL/XXS chase tags; weight sticks to XL/XS."""
+        if kind == "height":
+            return rng.choices(self._height_tags, weights=self._height_weights)[0]
+        return rng.choices(self._weight_tags, weights=self._weight_weights)[0]
 
     def _gender(self, key: str, rng: random.Random) -> str | None:
         stat = self.stats.species[key]
@@ -110,24 +127,25 @@ class CardGenerator:
         return MALE if rng.random() < male else FEMALE
 
     def _extra(self, kind: str | None, key: str, rng: random.Random) -> list[str]:
-        if kind == "weight":
-            return [f"Weight = {self._size(rng)}"]
-        if kind == "height":
-            return [f"Height = {self._size(rng)}"]
+        if kind in ("weight", "height"):
+            return [self._tag(kind, rng)]  # just the tag, e.g. "XL" or "XXS"
         if kind == "gender":
             symbol = self._gender(key, rng)
             return [symbol] if symbol else []
         return []
 
     # ---- monthly ----------------------------------------------------------
-    def monthly(self, key: str, event_key: str, rng: random.Random) -> Card:
+    def monthly(self, keys: list[str], event_key: str, rng: random.Random) -> Card:
+        """3x3 card. With several featured Pokémon (e.g. a form and its original) squares alternate
+        between them, so each square's CP range, gender and size clue belong to its own species."""
         spec = self.rules["monthly"]["cells"]
-        floor = self.floor(key)
         cells: list[Cell] = []
-        for cell in spec:
+        for index, cell in enumerate(spec):
+            key = keys[index % len(keys)]
             if cell in (None, "free"):
                 cells.append(Cell(free=True, key=key))
                 continue
+            floor = self.floor(key)
             low_level, high_level = cell["level"]
             low_level = self._clamp_level(low_level)
             high_level = max(self._clamp_level(high_level), low_level)
@@ -143,7 +161,7 @@ class CardGenerator:
             hi_bound = self.level_max(key, self._clamp_level(level + reach))
             low, high = self.window(number, spread, lo_bound, hi_bound, floor)
             cells.append(Cell(lines=[f"CP: {low}-{high}", *self._extra(cell.get("extra"), key, rng)], key=key))
-        return Card("monthly", event_key, 3, cells)
+        return Card("monthly", event_key, 3, cells, keys=list(keys))
 
     # ---- year end ---------------------------------------------------------
     def year_end(self, pool: list[tuple[str, str]], event_key: str, rng: random.Random) -> Card:
@@ -192,5 +210,5 @@ class CardGenerator:
             )
         if theme.kind == "year_end":
             return self.year_end([(p.key, p.name) for p in usable], theme.event_key, rng)
-        primary = next((p for p in usable if not p.bonus), usable[0])
-        return self.monthly(primary.key, theme.event_key, rng)
+        featured = [p.key for p in usable if not p.bonus][:MAX_FEATURED] or [usable[0].key]
+        return self.monthly(featured, theme.event_key, rng)

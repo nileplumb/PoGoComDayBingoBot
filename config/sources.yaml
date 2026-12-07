@@ -29,5 +29,8 @@ http:
 
 imaging:
   type: pillow
-  silhouette_style: fill   # year-end squares: "fill" (faint silhouette) or "outline"
-  # template: path/to/other_template.png   # same 514x849 layout as assets/bingo.png
+  silhouette_style: outline   # year-end squares: "outline" (line art, as on the 2021 card) or "fill" (faint silhouette)
+  # hero_top: 0.30            # which slice of the news header to use: between the logo and the banner
+  # hero_bottom: 0.77
+  mirror_right: true       # mirror the right-hand header sprites so they face the logo
+  year_end_hero_max_height: 300   # the roundup card shows the whole news header image; tall images are capped to this height
