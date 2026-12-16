@@ -22,6 +22,15 @@ class AttackAsset:
 
 
 @dataclass
+class LineupRow:
+    """One stat profile in the extended line-up (used instead of a CP table when there are too many profiles)."""
+
+    icon: Image.Image | None
+    label: str
+    cps: dict[int, int]  # max-IV CP at the headline levels
+
+
+@dataclass
 class RenderAssets:
     """Everything the renderer needs, already fetched. The renderer does no I/O."""
 
@@ -36,7 +45,11 @@ class RenderAssets:
     attacks: list[AttackAsset] = field(default_factory=list)  # featured evolution attacks (hero and multi-Pokémon cards)
     # Extended mode (monthly): one CP table per featured Pokémon, plus that form's type icon(s): one or two per Pokémon.
     cp_tables: list[dict[int, int]] = field(default_factory=list)
-    type_icons: list[list[Image.Image]] = field(default_factory=list)
+    type_icons: list[list[Image.Image]] = field(default_factory=list)  # per column: its marker images (type icons, or Pokémon art)
+    marker: str = "type"  # what the marker above each column is: "type" | "gender" | "pokemon" | "none"
+    column_genders: list[str | None] = field(default_factory=list)  # per column, when marker == "gender"
+    lineup: list[LineupRow] = field(default_factory=list)  # too many stat profiles for a table: one row each instead
+    lineup_more: int = 0  # profiles that did not fit in the line-up
 
 
 class ImageGenerator(Protocol):

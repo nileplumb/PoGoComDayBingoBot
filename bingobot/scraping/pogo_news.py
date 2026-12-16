@@ -29,12 +29,39 @@ WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 _NAME = re.compile(r"^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ’'.\-: ♀♂]{0,30}\*?$")
 _HEADINGS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4}
 _MONTH_ALT = "|".join(MONTHS)
-_EVENT_LINK = re.compile(rf"/news/(community-?day-(?:{_MONTH_ALT})-(\d{{4}})(?:-[a-z0-9-]+)?)(?=[/?#]|$)", re.I)
+_MONTH_ABBR = [m[:3] for m in MONTHS]
+# Every Community Day post slug starts "communityday" / "community-day" (optionally "...classic"), and carries the month and year
+# somewhere in it: "community-day-december-2026", "communityday-january-2027-charcadet", "communitydayclassic-treecko-jan-2027".
+_EVENT_LINK = re.compile(r"/news/(community-?day[a-z0-9-]*)(?=[/?#]|$)", re.I)
+_SLUG_DATE = re.compile(rf"(?:^|-)({_MONTH_ALT}|sept|{'|'.join(_MONTH_ABBR)})-(\d{{4}})(?:-|$)", re.I)
+
+
+def slug_month(slug: str) -> tuple[int, int] | None:
+    """(year, month) from a post slug, accepting full and abbreviated month names; None if the slug carries no date."""
+    m = _SLUG_DATE.search(slug)
+    if not m:
+        return None
+    word = m.group(1).lower()[:3]
+    return int(m.group(2)), _MONTH_ABBR.index(word) + 1
+
+
+def is_classic(slug_or_title: str) -> bool:
+    return bool(re.search(r"community-?day-?classic", slug_or_title, re.I))
+
+
 _NAME_CHARS = r"[A-Za-zÀ-ÿ’'.\-: ♀♂]+?"
-_ATTACK = re.compile(
-    rf"Evolve\s+(?P<from>{_NAME_CHARS})(?:\s*\((?P<note>[^)]*)\))?\s+(?:during the event[^.]*?\s+)?"
-    rf"to\s+(?:get|receive|obtain)\s+(?:an?|the)\s+(?P<to>{_NAME_CHARS})\s+that\s+knows\s+the\s+"
-    rf"(?P<category>Fast|Charged)\s+Attack\s+(?P<move>[A-Za-zÀ-ÿ’'.\- ]+?)(?:[.!]|$)",
+# "Evolve X (Y's Evolution) [time window] to get a Z that knows the Charged Attack W."  The time window varies between posts
+# ("during the event or up to four hours afterwards", "from the beginning of the event until January 2, 2027, at 9:00 p.m.
+# local time"), and a branching evolution lists several results: "to get either an A that knows ... or a B that knows ...".
+_EVOLVE = re.compile(
+    rf"Evolve\s+(?P<from>{_NAME_CHARS})(?:\s*\((?P<note>[^)]*)\))?\s+"
+    rf"(?:(?:during|from|until|before|by|up\s+to|within|between|after)\b.{{0,200}}?\s+)?"
+    rf"to\s+(?:get|receive|obtain)\s+(?P<rest>.+)",
+    re.I,
+)
+_RESULT = re.compile(
+    rf"(?:\beither\s+|\bor\s+|\band\s+)?(?:an?|the)\s+(?P<to>{_NAME_CHARS})\s+that\s+knows\s+the\s+"
+    rf"(?P<category>Fast|Charged)\s+Attack\s+(?P<move>[A-Za-zÀ-ÿ’'.\- ]+?)(?=\s+(?:or|and)\s+(?:an?|the)\b|[.!,;]|\s*$)",
     re.I,
 )
 _PARENT = re.compile(r"^(?P<parent>.+?)[’']s\s+Evolution$", re.I)
@@ -107,13 +134,18 @@ def parse_attacks(soup: BeautifulSoup) -> list[ScrapedAttack]:
         if tag.name == "p" and tag.find_parent("li"):
             continue
         text = " ".join(tag.get_text(" ", strip=True).split())
-        for m in _ATTACK.finditer(text):
+        for sentence in re.split(r"(?<=[.!])\s+(?=Evolve\b)", text):
+            m = _EVOLVE.search(sentence)
+            if not m:
+                continue
             note = (m.group("note") or "").strip()
             parent = _PARENT.match(note)
-            attacks.append(ScrapedAttack(
-                from_name=m.group("from").strip(), to_name=m.group("to").strip(), category=m.group("category").lower(),
-                move=m.group("move").strip(), parent_name=parent.group("parent").strip() if parent else None,
-            ))
+            for result in _RESULT.finditer(m.group("rest")):
+                attacks.append(ScrapedAttack(
+                    from_name=m.group("from").strip(), to_name=result.group("to").strip(),
+                    category=result.group("category").lower(), move=result.group("move").strip(),
+                    parent_name=parent.group("parent").strip() if parent else None,
+                ))
     return attacks
 
 
@@ -194,22 +226,27 @@ def parse_page(
     title = _title(soup)
     markers = [_fold(m) for m in (year_end_markers or [])]
     is_year_end = any(m in _fold(title) for m in markers) or len(pokemon) >= year_end_min_species
-    slug = re.search(rf"-({_MONTH_ALT})-(\d{{4}})", url)
+    dated = slug_month(urlsplit(url).path.rsplit("/", 1)[-1])
+    event_dates = sorted(set(dates))
+    if dated is None and event_dates:  # the slug carries no month: use the event's own date
+        dated = (event_dates[0].year, event_dates[0].month)
+    classic = is_classic(url) or bool(re.search(r"community\s+day\s+classic", title, re.I))
     return ScrapedEvent(
         title=title,
         url=url,
         kind="year_end" if is_year_end else "monthly",
         pokemon=pokemon,
-        year=int(slug.group(2)) if slug else None,
-        month=MONTHS.index(slug.group(1)) + 1 if slug else None,
+        year=dated[0] if dated else None,
+        month=dated[1] if dated else None,
         hero_url=_hero_url(soup, url),
         attacks=parse_attacks(soup),
-        dates=sorted(set(dates)),
+        dates=event_dates,
+        variant="classic" if classic else "community_day",
     )
 
 
 def discover_links(html: str, page_url: str) -> list[tuple[str, int, int]]:
-    """Community Day posts linked from a news index page: [(url, year, month)]."""
+    """Community Day and Community Day Classic posts linked from a news index page: [(url, year, month)]."""
     soup = BeautifulSoup(html, "html.parser")
     found: dict[str, tuple[str, int, int]] = {}
     for a in soup.find_all("a", href=True):
@@ -217,9 +254,11 @@ def discover_links(html: str, page_url: str) -> list[tuple[str, int, int]]:
         if not m:
             continue
         slug = m.group(1).lower()
-        month = next(MONTHS.index(mo) + 1 for mo in MONTHS if f"-{mo}-" in slug)
+        when = slug_month(slug)
+        if when is None:
+            continue
         url = urljoin(page_url, "/news/" + slug if a["href"].startswith("/") and "/en/" not in a["href"] else a["href"])
-        found.setdefault(slug, (url, int(m.group(2)), month))
+        found.setdefault(slug, (url, when[0], when[1]))
     return list(found.values())
 
 

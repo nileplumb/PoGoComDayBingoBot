@@ -11,7 +11,7 @@ Community Day. Rewritten from the bingo feature of [Clembot](https://github.com/
   and used as the header and blurred background, with the logo on the left, the normal and shiny sprites either side, and an
   optional evolution + charge-move box on the right, as in your workflow example.
 * **Several featured Pokémon** (a form and its original, e.g. Sandshrew + Alolan Sandshrew): squares alternate between them, the
-  header shows one on each side, and extended mode shows two highlighted CP columns with each Pokémon's type icon above them.
+  header shows one on each side, and extended mode shows one CP column per distinct *stat profile* (forms with identical stats, like Vulpix and Alolan Vulpix, share one; no icons then). With two profiles each column gets an identifying icon: type icons (Diglett / Alolan Diglett), male/female icons (Indeedee) or the Pokémon artwork, per `extended.differentiation` in `config/squares.yaml` (`auto` picks the first that tells them apart). Events with more profiles than columns (e.g. the four Pumpkaboo sizes) show a line-up of each profile's CP instead of a table.
 * **Year-end card:** 3 across × 4 down in portrait, one outlined Pokémon per square (name above, CP range on top). The news post's header
   image is shown **whole, full width and sharp at the very top** (a soft, darkened copy of it fills the background behind the grid).
   Directly under it, the logo sits between the **Day 1** (left) and **Day 2** (right) sprite clusters, with pills, like the December 2021
@@ -78,7 +78,8 @@ are needed.
 | `BINGO_CONTACT` | Email/URL placed in the scraper's User-Agent so site owners can reach you |
 | `BINGO_USER_AGENT` | Full User-Agent override |
 | `BINGO_SEED_SALT` | Change it to reshuffle every card for everyone |
-| `BINGO_UICONS_URL` | Default icon repository (otherwise `config/sources.yaml`) |
+| `BINGO_UICONS_URL` | Default Pokémon artwork repository (otherwise `config/sources.yaml`) |
+| `BINGO_TYPE_UICONS_URL` | Default *type* icon repository, independent of the artwork one (otherwise `type_uicons` in `config/sources.yaml`; empty = bundled icons). Admins: `/bingo typeicons` |
 | `BINGO_DATA_DIR` / `BINGO_CONFIG_DIR` | Default `data` / `config` |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`; set `LOG_JSON=1` for one JSON object per line |
 | `LOG_FILE` | Log file path (default `logs/bingo.log`; set it empty to log to the console only) |
@@ -137,6 +138,11 @@ evolutions, and the quick / charged / elite move lists, plus every move's type. 
 * Costume forms (event outfits) are not treated as separate forms.
 
 ## Events, featured attacks and card contents
+
+Community Days **and Community Day Classics** are discovered from the news index (any `/news/communityday…` post whose slug carries a month and
+year, full or abbreviated). The next event is chosen by its **actual event date**, not the announcement date: an event stays selected
+through its own last day and the next one takes over the day after (so a Classic on 2 January hands over to a Community Day on 16 January
+on 3 January, at the next 12-hourly refresh). Evolutions that offer a choice ("either an Armarouge that knows … or a Ceruledge that knows …") yield one featured attack each.
 
 * **Finding posts:** the Community Day posts are discovered from the news index (`news_index_urls`), because their addresses vary
   (`community-day-december-2026`, `communityday-november-2026-pawniard`); guessing predictable addresses is only a fallback.

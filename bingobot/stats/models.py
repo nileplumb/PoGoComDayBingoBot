@@ -107,10 +107,33 @@ class StatsData:
     def forms_of(self, dex: int) -> list[SpeciesStats]:
         return [s for s in self.species.values() if s.dex == dex]
 
-    def move_named(self, name: str) -> MoveInfo | None:
+    @staticmethod
+    def _move_key(name: str) -> str:
+        # '+' is kept on purpose: "Chilling Water+" (id 509, a Mega-evolution move) is a different move from "Chilling Water"
+        # (id 488). Stripping it made the two collide and the later id silently won.
+        return re.sub(r"[^a-z0-9+]", "", name.lower())
+
+    def moves_named(self, name: str) -> list[MoveInfo]:
+        """Every move with exactly this name. Names are not unique: fast and charged moves share names (Scratch is
+        ids 3 and 220) and the masterfile has duplicates, so callers disambiguate with ``move_named``."""
         if self._move_names is None:
-            self._move_names = {re.sub(r"[^a-z0-9]", "", m.name.lower()): m for m in self.moves.values()}
-        return self._move_names.get(re.sub(r"[^a-z0-9]", "", name.lower()))
+            index: dict[str, list[MoveInfo]] = {}
+            for m in sorted(self.moves.values(), key=lambda m: m.id):
+                index.setdefault(self._move_key(m.name), []).append(m)
+            self._move_names = index
+        return list(self._move_names.get(self._move_key(name), ()))
+
+    def move_named(self, name: str, fast: bool | None = None, known_by: SpeciesStats | None = None) -> MoveInfo | None:
+        """The move called ``name``. When several share it: prefer the right category (``fast``), then the one the given
+        form can actually learn (``known_by``), then one that has a type, then the lowest id."""
+        found = self.moves_named(name)
+        if not found:
+            return None
+        if fast is not None:
+            found = [m for m in found if m.fast == fast] or found
+        if known_by is not None:
+            found = [m for m in found if known_by.knows_move(m.id)] or found
+        return min(found, key=lambda m: (m.type_id is None, m.id))
 
     def type_name(self, type_id: int) -> str:
         return self.type_names.get(type_id, f"type {type_id}")

@@ -6,6 +6,7 @@ through asyncio.to_thread.
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import io
 import json
@@ -20,7 +21,7 @@ import yaml
 from PIL import Image
 
 from .cards import Card, CardError, CardGenerator
-from .imaging.base import AttackAsset, ImageGenerator, RenderAssets
+from .imaging.base import AttackAsset, ImageGenerator, LineupRow, RenderAssets
 from .imaging.colours import DEFAULT_COLOURS, dominant_colour, shade
 from .imaging.icons import IconProvider, normalise_uicons_base, type_icon
 from .models import FeaturedAttack, PokemonRef, Theme
@@ -32,6 +33,7 @@ from .retention import Retention, purge_date
 from .staff import StaffRegistry
 from .stats.gamemaster import StatsProvider
 from .stats.models import type_icon_id
+from .stats.profiles import DEFAULT_MAX_COLUMNS, DEFAULT_REGIONAL, plan_extended
 from .verify.judge import PendingSquare, SquareSpec, Verdict, judge_group, judge_pokemon, squares_from_card
 from .verify.screens import ScreenReader
 from .store import JsonStore
@@ -123,6 +125,7 @@ class RenderedCard:
     png: bytes
     card: Card
     theme: Theme
+    notice: str | None = None  # shown beside the card (e.g. extended mode fell back to a line-up)
 
 
 @dataclass
@@ -155,6 +158,7 @@ class BingoService:
         today=dt.date.today,
         ocr=None,
         community: dict | None = None,
+        default_type_uicons_url: str | None = None,
     ) -> None:
         self.store = store
         self.stats = stats
@@ -163,6 +167,7 @@ class BingoService:
         self.renderer = renderer
         self.rules = rules
         self.default_uicons_url = default_uicons_url
+        self.default_type_uicons_url = default_type_uicons_url  # type icons have their own source; None means the bundled set
         self.seed_salt = seed_salt
         self.messages = messages or {}
         self._today = today
@@ -185,6 +190,10 @@ class BingoService:
             raise ServiceError("No UICONS repository is configured. An admin can set one with /bingo uicons.")
         return url
 
+    def type_uicons_for(self, guild_id: int) -> str | None:
+        """Where type icons come from: its own setting, independent of the Pokémon artwork repo. None = the bundled icons."""
+        return self.store.get("guilds", str(guild_id), "type_uicons_url") or self.default_type_uicons_url or None
+
     def theme_for(self, guild_id: int) -> Theme | None:
         override = self.store.get("guilds", str(guild_id), "theme")
         if override:
@@ -193,14 +202,30 @@ class BingoService:
         return Theme.from_dict(raw) if raw else None
 
     # ---- theme ------------------------------------------------------------
+    @staticmethod
+    def _event_span(event: ScrapedEvent) -> tuple[dt.date, dt.date] | None:
+        """First and last day of the event itself (never the announcement's publication date). A page with no readable event
+        date falls back to its slug's month."""
+        if event.dates:
+            return min(event.dates), max(event.dates)
+        if event.year and event.month:
+            return dt.date(event.year, event.month, 1), dt.date(event.year, event.month, calendar.monthrange(event.year, event.month)[1])
+        return None
+
     def _pick_event(self, events: list[ScrapedEvent]) -> ScrapedEvent | None:
+        """The next upcoming event by its actual date. An event stays selected through its own last day, and the next one takes
+        over the day after, so two events in one month (a Classic on the 2nd, a Community Day on the 16th) are told apart.
+        If every event has passed, the most recent one is kept so the bot never loses its theme."""
         if not events:
             return None
         today = self._today()
-        current = (today.year, today.month)
-        dated = [e for e in events if e.year and e.month and (e.year, e.month) >= current]
-        if dated:
-            return min(dated, key=lambda e: (e.year, e.month))
+        spans = [(e, self._event_span(e)) for e in events]
+        upcoming = [(e, sp) for e, sp in spans if sp and sp[1] >= today]
+        if upcoming:
+            return min(upcoming, key=lambda item: item[1])[0]
+        past = [(e, sp) for e, sp in spans if sp]
+        if past:
+            return max(past, key=lambda item: item[1][1])[0]
         return events[0]
 
     def _unique_pokemon(self, scraped, resolver) -> list[PokemonRef]:
@@ -240,7 +265,7 @@ class BingoService:
             if not owners:
                 log.warning("featured attack does not belong to any featured Pokémon", extra={"evolution": a.to_name, "move": a.move})
                 continue
-            info = stats.move_named(a.move)
+            info = stats.move_named(a.move, fast=(a.category == "fast"), known_by=stats.species[evolved.key])
             availability = None
             if info is None:
                 log.error("featured attack not found in the masterfile (no type icon)", extra={"move": a.move})
@@ -279,6 +304,7 @@ class BingoService:
             key = f"{stamp}-{_slug(first.name if first else 'event')}"
         return Theme(
             kind=event.kind,
+            event_type=event.variant,
             title=event.title or key,
             event_key=key,
             pokemon=pokemon,
@@ -335,7 +361,7 @@ class BingoService:
             if not evo.resolved:
                 raise ServiceError(f"I don't recognise the evolution '{evolution}'.")
             if move:
-                info = self.stats.get().move_named(move)
+                info = self.stats.get().move_named(move, known_by=self.stats.get().species[evo.key])
                 type_id = info.type_id if info else type_icon_id(move_type)  # the move's own definition wins
                 if type_id is None:
                     raise ServiceError(f"I don't know the attack '{move}'. Give its type with the 'move_type' option.")
@@ -379,6 +405,24 @@ class BingoService:
         self.store.set("guilds", str(guild_id), "uicons_url", base)
         return UiconsResult(base, report.summary())
 
+    def set_type_uicons(self, guild_id: int, url: str | None) -> UiconsResult:
+        """Point a server's *type* icons at a UICONS repo (its type/<n>.png), or back at the bundled set with an empty url.
+        This never affects the Pokémon artwork source."""
+        if not url or not url.strip():
+            self.store.set("guilds", str(guild_id), "type_uicons_url", "")
+            return UiconsResult("the bundled type icons", "Type icons now use the bot's own set.")
+        try:
+            base = normalise_uicons_base(url)
+        except ValueError as error:
+            raise ServiceError(str(error)) from error
+        report = self.icons.inspect(base)
+        if report.index_found and report.type_icons < 18:
+            raise ServiceError(f"{base} has only {report.type_icons}/18 type icons (type/<n>.png).")
+        if not report.usable:
+            raise ServiceError(f"I couldn't find an index.json at {base}. Is it a UICONS repository?")
+        self.store.set("guilds", str(guild_id), "type_uicons_url", base)
+        return UiconsResult(base, f"Type icons will come from {base}. {report.summary()}")
+
     def refresh_stats(self) -> bool:
         return self.stats.refresh()
 
@@ -405,8 +449,12 @@ class BingoService:
         base = self.uicons_for(guild_id)
         generator = self._generator()
         card = self._card_for(guild_id, user_id, theme, generator)
-        assets = self._assets_for(base, theme, card, generator, extended)
-        return RenderedCard(self.renderer.generate(card, assets, extended=extended), card, theme)
+        assets = self._assets_for(base, theme, card, generator, extended, type_base=self.type_uicons_for(guild_id))
+        notice = None
+        if extended and assets.lineup:
+            notice = (f"This event has {len(assets.lineup) + assets.lineup_more} different stat profiles, too many for one CP table, "
+                      "so the extended section is a line-up of each one's CP instead.")
+        return RenderedCard(self.renderer.generate(card, assets, extended=extended), card, theme, notice)
 
     # ---- opt-in ------------------------------------------------------------------------------------
     def _require_joined(self, guild_id: int, theme: Theme, user_id: int) -> None:
@@ -439,19 +487,20 @@ class BingoService:
         return JoinResult(theme, newly)
 
     # ---- asset assembly -----------------------------------------------------------------------
-    def _attack_assets(self, base: str, theme: Theme, keys: list[str]) -> list[AttackAsset]:
+    def _attack_assets(self, base: str, type_base: str | None, theme: Theme, keys: list[str]) -> list[AttackAsset]:
         """The theme's featured attacks that belong to the Pokémon on this card, ready to draw."""
         out = []
         for attack in theme.attacks:
             if attack.pokemon.key in keys:
                 out.append(AttackAsset(
                     self._icon(base, attack.evolution), attack.move,
-                    self.icons.type_icon(base, attack.move_type_id) if attack.move_type_id else None,
+                    self.icons.type_icon(type_base, attack.move_type_id) if attack.move_type_id else None,
                     owner=keys.index(attack.pokemon.key), category=attack.category,
                 ))
         return out
 
-    def _assets_for(self, base: str, theme: Theme, card: Card, generator: CardGenerator, extended: bool) -> RenderAssets:
+    def _assets_for(self, base: str, theme: Theme, card: Card, generator: CardGenerator, extended: bool,
+                    type_base: str | None = None) -> RenderAssets:
         refs = {p.key: p for p in theme.pokemon if p.key}
         assets = RenderAssets()
         if card.layout == "year_end":
@@ -486,15 +535,45 @@ class BingoService:
             half = (len(sprites) + 1) // 2
             assets.left, assets.right, assets.centre = sprites[:half], sprites[half:], sprites
             assets.colours = [dominant_colour(n) if n is not None else c for n, c in zip(normals, DEFAULT_COLOURS)]
-        assets.attacks = self._attack_assets(base, theme, card.keys)
+        assets.attacks = self._attack_assets(base, type_base, theme, card.keys)
         if extended:
-            assets.cp_tables = [generator.cp_table(k) for k in card.keys]
-            species = self.stats.get().species
-            # each form's own typing: one icon, or two for a dual-type Pokémon
-            assets.type_icons = [
-                [i for i in (self.icons.type_icon(base, t) for t in species[k].types) if i is not None] for k in card.keys
-            ]
+            self._extended_assets(base, type_base, theme, card, generator, assets)
         return assets
+
+    LINEUP_LEVELS = (15, 20, 25, 35)
+    LINEUP_ROWS = 6
+
+    def extended_plan(self, card: Card):
+        """Which CP columns this card's extended mode shows and how they are told apart (see stats/profiles.py)."""
+        cfg = self.rules.get("extended") or {}
+        markers = tuple(str(m).lower() for m in (cfg.get("regional_markers") or DEFAULT_REGIONAL))
+        columns = max(1, min(int(cfg.get("max_columns", DEFAULT_MAX_COLUMNS)), DEFAULT_MAX_COLUMNS))  # the layout holds two
+        return plan_extended(self.stats.get(), card.keys, str(cfg.get("differentiation", "auto")).lower(), columns, markers)
+
+    def _extended_assets(self, base: str, type_base: str | None, theme: Theme, card: Card, generator: CardGenerator, assets: RenderAssets) -> None:
+        species = self.stats.get().species
+        plan = self.extended_plan(card)
+        refs = {p.key: p for p in theme.pokemon if p.key}
+        resolver = self._resolver()
+        ref_of = lambda key: refs.get(key) or resolver.resolve_key(key)  # noqa: E731 (implied forms are not in the theme)
+        if plan.layout == "lineup":
+            for profile in plan.profiles[: self.LINEUP_ROWS]:
+                form = species[profile.key]
+                name = form.species.replace("_", " ").title()
+                label = name if not form.form_name or form.form_name.lower() == "normal" else f"{name} ({form.form_name})"
+                table = generator.cp_table(profile.key)
+                assets.lineup.append(LineupRow(self._icon(base, ref_of(profile.key)), label, {l: table[l] for l in self.LINEUP_LEVELS}))
+            assets.lineup_more = max(0, len(plan.profiles) - self.LINEUP_ROWS)
+            return
+        assets.cp_tables = [generator.cp_table(p.key) for p in plan.profiles]
+        assets.marker = plan.marker
+        if plan.marker == "type":  # each column's own (resolved) typing: one icon, or two for a dual type
+            assets.type_icons = [[i for i in (self.icons.type_icon(type_base, t) for t in species[p.key].types) if i is not None]
+                                 for p in plan.profiles]
+        elif plan.marker == "pokemon":
+            assets.type_icons = [[i] if (i := self._icon(base, ref_of(p.key))) is not None else [] for p in plan.profiles]
+        elif plan.marker == "gender":
+            assets.column_genders = list(plan.genders)
 
     def _year_end_header(self, base: str, theme: Theme, assets: RenderAssets) -> None:
         """The whole line-up in the header: Day 1 on the left, Day 2 on the right (or halves if no days).

@@ -415,10 +415,12 @@ class TypingOnCardsTests(ServiceCase):
         card = gen.generate(theme, 1, 1, "s")
         return self.service._assets_for(BASE, theme, card, gen, True)
 
-    def test_vulpix_is_fire_and_alolan_vulpix_is_ice(self):
+    def test_vulpix_and_alolan_vulpix_share_one_column_and_no_icons(self):
+        # identical stats: one shared CP column; their different typings alone are no reason for two columns or an icon
         assets = self.extended_assets(["Vulpix", "Alolan Vulpix"])
-        self.assertEqual(self.icons.type_requests, [10, 15])  # not 10 twice
-        self.assertEqual([len(icons) for icons in assets.type_icons], [1, 1])
+        self.assertEqual(len(assets.cp_tables), 1)
+        self.assertEqual(assets.marker, "none")
+        self.assertEqual(self.icons.type_requests, [])
 
     def test_dual_type_forms_get_two_icons(self):
         assets = self.extended_assets(["Ninetales", "Alolan Ninetales"])

@@ -46,6 +46,7 @@ class Theme:
     hero_url: str | None = None  # the news post's header image, used as the card background
     event_dates: list[str] = field(default_factory=list)  # ISO dates of the event day(s), when the news page says
     attacks: list[FeaturedAttack] = field(default_factory=list)  # featured evolution attacks (scraped or set by an admin)
+    event_type: str = "community_day"  # "community_day" | "classic" (Community Day Classic)
     evolution: PokemonRef | None = None  # (older manual themes: replaced by attacks)
     move: str | None = None
     move_type: str | None = None

@@ -52,6 +52,7 @@ def build_service(settings: Settings, ocr=None) -> BingoService:
         renderer=_renderer(sources.get("imaging", {})),
         rules=load_yaml(cfg / "squares.yaml"),
         default_uicons_url=settings.default_uicons_url or sources.get("uicons", {}).get("default_url"),
+        default_type_uicons_url=settings.default_type_uicons_url or sources.get("type_uicons", {}).get("default_url"),
         seed_salt=settings.seed_salt,
         messages=load_yaml(cfg / "messages.yaml"),
         ocr=ocr,

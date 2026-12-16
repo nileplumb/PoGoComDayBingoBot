@@ -141,7 +141,8 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         except NotJoinedError as error:
             who = "You haven't" if member.id == interaction.user.id else f"{member.display_name} hasn't"
             raise NotJoinedError(f"{who} joined this event yet. Use `/bingo join` to get a card.") from error
-        embed = discord.Embed(title=result.theme.title, description=f"{intro}{member.mention}'s bingo card")
+        note = f"\n*{result.notice}*" if result.notice else ""
+        embed = discord.Embed(title=result.theme.title, description=f"{intro}{member.mention}'s bingo card{note}")
         embed.set_image(url="attachment://bingo.png")
         await interaction.followup.send(embed=embed, file=discord.File(io.BytesIO(result.png), filename="bingo.png"))
 
@@ -318,6 +319,14 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         await interaction.response.defer(ephemeral=True)
         result = await asyncio.to_thread(service.set_uicons, interaction.guild_id, url)
         await interaction.followup.send(f"Icons will now come from {result.base}\n{result.summary}", ephemeral=True)
+
+    @bingo.command(name="typeicons", description="Set the UICONS repository used for type icons, separate from Pokémon images (admin)")
+    @app_commands.describe(url="Link to a UICONS repo root or its index.json; leave empty to use the bundled type icons")
+    @admin
+    async def typeicons(interaction: discord.Interaction, url: str = "") -> None:
+        await interaction.response.defer(ephemeral=True)
+        result = await asyncio.to_thread(service.set_type_uicons, interaction.guild_id, url)
+        await interaction.followup.send(f"Type icons will now come from {result.base}\n{result.summary}", ephemeral=True)
 
     @bingo.command(name="stats-refresh", description="Re-download Pokémon base stats now (admin)")
     @admin

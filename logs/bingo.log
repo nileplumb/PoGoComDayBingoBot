@@ -1,0 +1,52 @@
+01:10:04 INFO    __main__: starting jobs=3 screenshot_checking=True
+01:10:04 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+01:10:04 WARNING discord.client: davey is not installed, voice will NOT be supported
+01:10:04 INFO    discord.client: logging in using static token
+01:10:06 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: 63e70f8ba82857f2bec48863d8e6c978).
+01:10:08 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+01:10:10 INFO    bingobot.stats.gamemaster: stats loaded origin=bundled snapshot source=bundled:master-latest-raw.json species=1403
+01:10:12 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+01:10:13 INFO    bingobot.stats.gamemaster: stats refreshed source=watwowmap species=1403 moves=555
+01:10:13 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=True
+01:10:26 WARNING bingobot.service: masterfile does not list this attack for that Pokémon move=Chilling Water pokemon=Alolan Ninetales
+01:10:26 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=True detail=Theme: Celebrate the year with every Pokémon from Community Days in 2026! (14 Pokémon).
+01:10:30 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+01:11:46 WARNING bingobot.service: masterfile does not list this attack for that Pokémon move=Chilling Water pokemon=Alolan Ninetales
+01:13:34 INFO    bingobot.imaging.icons: icon fallback used pokemon=Deino wanted=633_f2291.png used=633.png
+01:13:37 INFO    bingobot.imaging.icons: icon fallback used pokemon=Frigibax wanted=996_f3306.png used=996.png
+01:13:38 INFO    bingobot.imaging.icons: icon fallback used pokemon=Nickit wanted=827_f3166.png used=827.png
+01:13:40 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sobble wanted=816_f3155.png used=816.png
+01:13:42 INFO    bingobot.imaging.icons: icon fallback used pokemon=Pawniard wanted=624_f2264.png used=624.png
+01:13:44 INFO    bingobot.imaging.icons: icon fallback used pokemon=Piplup wanted=393_f1649.png used=393.png
+01:13:46 INFO    bingobot.imaging.icons: icon fallback used pokemon=Vulpix wanted=37_f55.png used=37.png
+01:13:50 INFO    bingobot.imaging.icons: icon fallback used pokemon=Lechonk wanted=915_f3231.png used=915.png
+01:13:53 INFO    bingobot.imaging.icons: icon fallback used pokemon=Tinkatink wanted=957_f3270.png used=957.png
+01:13:54 INFO    bingobot.imaging.icons: icon fallback used pokemon=Scorbunny wanted=813_f3153.png used=813.png
+01:13:57 INFO    bingobot.imaging.icons: icon fallback used pokemon=Gible wanted=443_f861.png used=443.png
+01:13:57 INFO    bingobot.imaging.icons: icon fallback used pokemon=Vulpix wanted=37_f55.png used=37.png
+01:13:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Grookey wanted=810_f3151.png used=810.png
+01:13:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Scorbunny wanted=813_f3153.png used=813.png
+01:13:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Lechonk wanted=915_f3231.png used=915.png
+01:13:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Tinkatink wanted=957_f3270.png used=957.png
+01:13:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Piplup wanted=393_f1649.png used=393.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Zorua wanted=570_f2108.png used=570.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Pawniard wanted=624_f2264.png used=624.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sobble wanted=816_f3155.png used=816.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Nickit wanted=827_f3166.png used=827.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Frigibax wanted=996_f3306.png used=996.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Gible wanted=443_f861.png used=443.png
+01:14:01 INFO    bingobot.imaging.icons: icon fallback used pokemon=Deino wanted=633_f2291.png used=633.png
+01:29:41 INFO    __main__: starting jobs=3 screenshot_checking=True
+01:29:41 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+01:29:41 WARNING discord.client: davey is not installed, voice will NOT be supported
+01:29:41 INFO    discord.client: logging in using static token
+01:29:43 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: 0cb10376e7b1d610a9c312738b1cea07).
+01:29:45 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+01:29:47 INFO    bingobot.stats.gamemaster: stats loaded origin=cache source=watwowmap species=1403
+01:29:48 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+01:29:49 INFO    bingobot.stats.gamemaster: stats source unchanged source=watwowmap
+01:29:49 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=False
+01:29:57 WARNING bingobot.service: masterfile does not list this attack for that Pokémon move=Chilling Water pokemon=Alolan Ninetales
+01:29:57 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=False detail=Theme: Celebrate the year with every Pokémon from Community Days in 2026! (14 Pokémon).
+01:30:07 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+02:06:10 INFO    discord.gateway: Shard ID None has successfully RESUMED session 0cb10376e7b1d610a9c312738b1cea07.

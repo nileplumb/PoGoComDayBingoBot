@@ -34,6 +34,7 @@ class ScrapedEvent:
     hero_url: str | None = None  # og:image of the news post
     attacks: list[ScrapedAttack] = field(default_factory=list)
     dates: list = field(default_factory=list)  # datetime.date of each event day mentioned in the featured section
+    variant: str = "community_day"  # "community_day" | "classic" (Community Day Classic)
 
 
 class Scraper(Protocol):

@@ -361,6 +361,9 @@ class PillowImageGenerator:
         return canvas.crop((0, 0, W, height))
 
     def _extended(self, canvas: Image.Image, draw: ImageDraw.ImageDraw, assets: RenderAssets, colours: list[RGB]) -> None:
+        if assets.lineup:
+            self._lineup(canvas, draw, assets, colours)
+            return
         tables = assets.cp_tables
         if not tables:
             return
@@ -395,10 +398,22 @@ class PillowImageGenerator:
                 left = x0 + LABEL_W + cell_w * n
                 draw.rectangle((left, y0, left + cell_w, y1 - 1), fill=shade(colours[n], 0.62 if row % 2 else 0.5))
                 text(draw, (left + cell_w - 3, (y0 + y1) / 2 + 1), str(tables[n][level]), value_font, anchor="rm", weight=0)
-        # each featured form's own type icon(s) above its value column: one icon, or two for a dual-type Pokémon
+        # what identifies each value column: its form's own type icon(s) (one, or two for a dual type), a male/female icon, or the
+        # Pokémon's artwork. Nothing when one column is shared by forms with different typings.
         cell_w = (COL_W - LABEL_W) // 2
-        for n, icons in enumerate(assets.type_icons[: (2 if dual else 1)]):
+        for n in range(2 if dual else 1):
             centre = COL_X0[0] + LABEL_W + (cell_w * (n + 0.5) if dual else (COL_W - LABEL_W) / 2)
+            if assets.marker == "gender":
+                symbol = assets.column_genders[n] if n < len(assets.column_genders) else None
+                icon = gender_icon(symbol) if symbol else None
+                if icon is not None:
+                    put_centered(canvas, fit(icon, 26, 26), centre, 556)
+                continue
+            icons = assets.type_icons[n] if (assets.marker != "none" and n < len(assets.type_icons)) else []
+            if assets.marker == "pokemon":
+                for icon in icons[:1]:
+                    put_centered(canvas, fit(icon, cell_w - 2 if dual else 44, 34), centre, 554)
+                continue
             width = 20 if (dual and len(icons) > 1) else (26 if len(icons) > 1 else 36)
             for k, icon in enumerate(icons[:2]):
                 offset = (k - (len(icons[:2]) - 1) / 2) * (width + 2)
@@ -412,6 +427,29 @@ class PillowImageGenerator:
         put_centered(canvas, icons, layout["centre_x"], TABLE_TOP + ROW_H * 6.2)
         for line, r in zip(lines, (7, 8, 9)):
             text(draw, (layout["centre_x"], row_mid(r)), line, layout["font"], weight=0)
+
+    def _lineup(self, canvas: Image.Image, draw: ImageDraw.ImageDraw, assets: RenderAssets, colours: list[RGB]) -> None:
+        """Extended section for an event with more stat profiles than a table has columns (e.g. the four Pumpkaboo sizes): one
+        row per profile, in the manner of the year-end roundup, with its artwork, name and max-IV CP at the headline levels."""
+        levels = tuple(assets.lineup[0].cps)
+        top, row_h, label_x = 470, 50, 62
+        value_xs = [270 + 62 * i for i in range(len(levels))]
+        put(canvas, _asset("icons/badge.png"), (3, 466))
+        for level, x in zip(levels, value_xs):
+            text(draw, (x, top + 14), f"Lvl {level}", lato(16), weight=0)
+        top += 34
+        for n, row in enumerate(assets.lineup):
+            y0 = top + row_h * n
+            draw.rectangle((3, y0, W - 4, y0 + row_h - 2), fill=shade(colours[n % 2], 0.5 if n % 2 else 0.62))
+            if row.icon is not None:
+                put_centered(canvas, fit(row.icon, 56, row_h - 6), 34, y0 + row_h / 2)
+            font = fit_font(draw, [row.label], 150, start=18)
+            draw.text((label_x + 8, y0 + row_h / 2), row.label, font=font, fill="white", anchor="lm")
+            for level, x in zip(levels, value_xs):
+                text(draw, (x, y0 + row_h / 2 + 1), str(row.cps[level]), lato(20), weight=0)
+        if assets.lineup_more:
+            y = top + row_h * len(assets.lineup) + 12
+            text(draw, (W // 2, y), f"+{assets.lineup_more} more with different stats", lato(15), weight=0)
 
     # -- year end
     def _year_end(self, card: Card, assets: RenderAssets) -> Image.Image:

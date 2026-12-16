@@ -40,3 +40,19 @@ year_end:
   spread: [120, 160]
   big_multiplier: 1.6   # squares with a height/weight clue get wider ranges
   extras: {weight: 2, height: 2}
+
+extended:
+  # What identifies each CP column in `/bingo card extended:true` when featured forms have *different* stats (forms with identical
+  # stats always share one column, whatever their types or genders).
+  #   auto     type icons when the typings tell the columns apart (Diglett / Alolan Diglett), else male/female icons (Indeedee),
+  #            else the Pokémon / form artwork
+  #   type     always the form's type icon(s)
+  #   gender   male/female icons where the columns are male/female forms, otherwise as auto
+  #   pokemon  always the Pokémon / form artwork
+  differentiation: auto
+  # The table has room for two CP columns. More distinct stat profiles than this (e.g. the four Pumpkaboo sizes) switch the extended
+  # section to a line-up with one row per profile. Lower this to 1 to always use the line-up when forms differ.
+  max_columns: 2
+  # A plainly named species whose default form is itself a variant (Indeedee, Pumpkaboo) brings its sibling forms into the table,
+  # except forms carrying one of these words, which an announcement always names itself.
+  regional_markers: [alola, galar, hisui, paldea]

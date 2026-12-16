@@ -1,5 +1,19 @@
 # Changelog
 
+## Audit fixes
+
+- **Chilling Water / Alolan Ninetales**: the masterfile parse was correct (form 58 carries elite move 488); the bug was the move *name* lookup, which
+  stripped "+" so "Chilling Water" and the Mega move "Chilling Water+" (509) collided and the later id won. Names now keep "+", and
+  `move_named` disambiguates shared names by fast/charged and by what the form can learn.
+- **Events**: Community Day Classic posts (`communitydayclassic-…-jan-2027`, abbreviated months) are discovered; the next event is chosen by its
+  actual event date (two events in one month no longer tie); `Theme.event_type` records classic vs regular.
+- **Attacks**: parses "from the beginning of the event until …" time windows and branching evolutions ("either an A … or a B …").
+- **Extended CP table**: one column per distinct stat profile; configurable identification (`extended:` in `config/squares.yaml`); line-up
+  fallback when there are more profiles than columns. Replaces the per-featured-form columns (identical Vulpix columns, silent drop of a 3rd/4th).
+- **Type icons** have their own source, cache and fallback (`type_uicons`, `/bingo typeicons`, `BINGO_TYPE_UICONS_URL`).
+- Test masterfile fixture refreshed to the supplied `master-latest-raw.json`.
+
+
 ## 0.1.0: bingo-only rewrite of Clembot
 
 ### Removed (and why)

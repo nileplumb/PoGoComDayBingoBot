@@ -144,7 +144,7 @@ class IconProvider(Protocol):
 
     def fetch_image(self, url: str) -> Image.Image | None: ...
 
-    def type_icon(self, base_url: str, type_name: str | None) -> Image.Image | None: ...
+    def type_icon(self, base_url: str | None, type_name: str | None) -> Image.Image | None: ...
 
     def inspect(self, base_url: str) -> RepoReport: ...
 
@@ -154,6 +154,7 @@ class UiconsProvider:
         self.http = http
         self._now = now
         self._indexes: dict[str, tuple[float, IconIndex | None]] = {}
+        self._type_cache: dict[tuple[str, int], Image.Image | None] = {}  # type icons are cached on their own, apart from Pokémon art
 
     # ---- index ------------------------------------------------------------------------------------
     def index(self, base_url: str) -> IconIndex | None:
@@ -234,17 +235,25 @@ class UiconsProvider:
             return None
 
     # ---- type icons -------------------------------------------------------------------------------
-    def type_icon(self, base_url: str, type_name: str | None) -> Image.Image | None:
-        """type/<id>.png from the repo (1 normal ... 18 fairy), else the bundled set."""
+    def type_icon(self, base_url: str | None, type_name: str | None) -> Image.Image | None:
+        """type/<id>.png (1 normal ... 18 fairy) from the *type* repo ``base_url``, else the bundled set. ``None`` means the bundled
+        set outright. This is a separate source, cache and fallback from ``get`` (Pokémon art): neither depends on the other."""
         icon_id = type_icon_id(type_name) if type_name else None
         if icon_id is None:
             return None
+        if not base_url:
+            return type_icon(type_name)
         base = normalise_uicons_base(base_url)
+        if (base, icon_id) in self._type_cache:
+            cached = self._type_cache[(base, icon_id)]
+            return cached.copy() if cached is not None else type_icon(type_name)
+        image = None
         index = self.index(base)
         if index is None or index.has("type", f"{icon_id}.png"):
             image = self._download(base, "type", f"{icon_id}.png")
-            if image is not None:
-                return image
+        self._type_cache[(base, icon_id)] = image
+        if image is not None:
+            return image.copy()
         if base not in _WARNED_TYPE_REPOS:
             _WARNED_TYPE_REPOS.add(base)
             log.warning("type icons not found in the UICONS repo (<repo>/type/<n>.png); using the bundled set", extra={"repo": base})
