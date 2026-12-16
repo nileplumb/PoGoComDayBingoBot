@@ -1,17 +1,28 @@
-# Stats sources are tried in order; the first that downloads, parses and validates wins.
-# Add ANY URL that serves a Pokémon GO Game Master JSON (PokeMiners updates sporadically,
-# so list a backup). Sources come from this file only, never from Discord commands.
+# Pokémon data. Sources are tried in order; the first that downloads, parses and validates wins, and a bad or much
+# smaller download never replaces the last good copy. The format is detected automatically, so either of these works:
+#   * a WatWowMap Masterfile-Generator "raw" file (the default): species, forms, types, stats, evolutions and moves
+#   * a Pokémon GO Game Master JSON (e.g. PokeMiners), kept as a backup
 stats_sources:
+  - name: watwowmap
+    url: https://raw.githubusercontent.com/WatWowMap/Masterfile-Generator/refs/heads/master/master-latest-raw.json
+  - name: pokeminers-backup
+    url: https://raw.githubusercontent.com/PokeMiners/game_masters/master/latest/latest.json
+
+# The masterfile has no CP multipliers or gender ratios. A small bundled copy covers them; list a Game Master here to
+# keep them refreshed (best effort: a failure here never matters).
+supplementary_sources:
   - name: pokeminers
     url: https://raw.githubusercontent.com/PokeMiners/game_masters/master/latest/latest.json
-  # - name: my-backup
-  #   url: https://example.org/path/to/game_master.json
 
 stats_min_species: 400   # sanity check before a download is accepted
 
 scraper:
   type: pogo_news
   base_urls: [https://pokemongo.com, https://pokemongolive.com]
+  # Posts are found from the news index (their URLs vary: community-day-december-2026, communityday-november-2026-pawniard).
+  news_index_urls: [https://pokemongo.com/en/news]
+  index_pages: 3         # how many index pages to read (newest first) when looking for posts
+  # Only used if nothing is found on the index:
   url_templates: ["/news/community-day-{month}-{year}"]
   urls: []               # extra full URLs to always check
   months_ahead: 1        # this month and next
@@ -19,8 +30,10 @@ scraper:
   year_end_min_species: 8
 
 uicons:
-  # Default theme repo. Admins can change it per server with /bingo uicons.
-  default_url: https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS
+  # Default icon repo (a UICONS repository: its root folder, or the link to its index.json).
+  # Admins can change it per server with /bingo uicons. Missing shinies fall back to the standard icon, then to pokemon/0.png.
+  # e.g. https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json
+  default_url: https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json
 
 http:
   min_interval_s: 2.0     # minimum gap between requests to one host

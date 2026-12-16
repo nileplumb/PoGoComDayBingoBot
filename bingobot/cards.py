@@ -7,6 +7,7 @@ shown, and gender comes from the Game Master instead of hardcoded lists.
 
 from __future__ import annotations
 
+import logging
 import random
 from dataclasses import asdict, dataclass, field
 
@@ -21,6 +22,9 @@ MAX_LEVEL = 35
 MAX_FEATURED = 4  # featured Pokémon shown on one monthly card
 
 
+log = logging.getLogger(__name__)
+
+
 class CardError(Exception):
     """Raised when a card cannot be generated (e.g. no Pokémon with known stats)."""
 
@@ -31,6 +35,7 @@ class Cell:
     label: str | None = None  # Pokémon name shown above a year-end square
     key: str | None = None  # Game Master key, used for the faint silhouette
     free: bool = False
+    placeholder: bool = False  # a shiny placeholder: an unused square of a roundup (not a Pokémon, nothing to verify)
 
 
 @dataclass
@@ -165,17 +170,29 @@ class CardGenerator:
 
     # ---- year end ---------------------------------------------------------
     def year_end(self, pool: list[tuple[str, str]], event_key: str, rng: random.Random) -> Card:
-        """pool is a list of (game master key, display name)."""
+        """pool is a list of (masterfile key, display name).
+
+        Each distinct Pokémon form appears at most once. With fewer Pokémon than squares, every Pokémon is used and the
+        remaining squares become shiny placeholders at random positions; with more, a random subset is drawn."""
         cfg = self.rules["year_end"]
         columns, rows = int(cfg["columns"]), int(cfg["rows"])
         count = columns * rows
-        if len(pool) >= count:
-            picks = rng.sample(pool, count)
-        else:  # small pool: use everything, repeat some to fill the grid
-            picks = pool + rng.choices(pool, k=count - len(pool))
+        unique: list[tuple[str, str]] = []
+        for key, name in pool:
+            if any(key == k for k, _ in unique):
+                log.info("duplicate Pokémon in the pool ignored", extra={"pokemon": name})
+                continue
+            unique.append((key, name))
+        if len(unique) >= count:
+            picks = rng.sample(unique, count)
+            placeholder_squares: set[int] = set()
+        else:
+            picks = unique[:]
             rng.shuffle(picks)
+            placeholder_squares = set(rng.sample(range(count), count - len(unique)))
+        pokemon_squares = [i for i in range(count) if i not in placeholder_squares]
         extras = cfg.get("extras", {})
-        marked = rng.sample(range(count), min(count, sum(extras.values())))
+        marked = rng.sample(pokemon_squares, min(len(pokemon_squares), sum(extras.values())))
         kinds: dict[int, str] = {}
         cursor = 0
         for kind, amount in extras.items():
@@ -184,7 +201,12 @@ class CardGenerator:
             cursor += amount
         big = float(cfg.get("big_multiplier", 1.6))
         cells: list[Cell] = []
-        for index, (key, name) in enumerate(picks):
+        remaining = iter(picks)
+        for index in range(count):
+            if index in placeholder_squares:
+                cells.append(Cell(label="Shiny", placeholder=True))
+                continue
+            key, name = next(remaining)
             mult = big if index in kinds else 1.0
             low_a, low_b = cfg["level_low"]
             high_a, high_b = cfg["level_high"]
@@ -199,16 +221,47 @@ class CardGenerator:
             cells.append(Cell(lines=[f"CP: {low}-{high}", *self._extra(kinds.get(index), key, rng)], label=name, key=key))
         return Card("year_end", event_key, columns, cells)
 
+    @staticmethod
+    def validate_year_end(card: Card, pool_keys: list[str]) -> None:
+        """Last check before rendering: no Pokémon twice, none missing, the right number of shiny placeholders."""
+        keys = [c.key for c in card.cells if not c.placeholder]
+        problems = []
+        duplicates = sorted({k for k in keys if keys.count(k) > 1})
+        if duplicates:
+            problems.append(f"duplicate Pokémon on the card: {duplicates}")
+        outsiders = sorted(set(keys) - set(pool_keys))
+        if outsiders:
+            problems.append(f"Pokémon that are not in the event: {outsiders}")
+        count = len(card.cells)
+        placeholders = sum(1 for c in card.cells if c.placeholder)
+        if len(pool_keys) <= count:
+            missing = sorted(set(pool_keys) - set(keys))
+            if missing:
+                problems.append(f"event Pokémon missing from the card: {missing}")
+            if placeholders != count - len(pool_keys):
+                problems.append(f"expected {count - len(pool_keys)} shiny placeholders, found {placeholders}")
+        elif placeholders or len(keys) != count:
+            problems.append(f"expected {count} different Pokémon and no placeholders, found {len(keys)} and {placeholders}")
+        if problems:
+            log.error("invalid year-end card", extra={"problems": "; ".join(problems)})
+            raise CardError("The card could not be built correctly (" + "; ".join(problems) + ").")
+
     # ---- entry point ------------------------------------------------------
     def generate(self, theme: Theme, guild_id: int, user_id: int, salt: str, reroll: int = 0) -> Card:
         rng = make_rng(salt, guild_id, theme.event_key, user_id, reroll)
         usable = [p for p in theme.pokemon if p.key and p.key in self.stats.species]
+        missing = [p.name for p in theme.pokemon if not (p.key and p.key in self.stats.species)]
+        if missing:
+            log.error("event Pokémon without stats are left off the card", extra={"names": missing, "event": theme.event_key})
         if not usable:
             raise CardError(
                 "None of this event's Pokémon have known stats yet. "
                 "The stats source may be out of date; an admin can run /bingo stats-refresh."
             )
         if theme.kind == "year_end":
-            return self.year_end([(p.key, p.name) for p in usable], theme.event_key, rng)
+            pool = [(p.key, p.name) for p in usable]
+            card = self.year_end(pool, theme.event_key, rng)
+            self.validate_year_end(card, list(dict.fromkeys(k for k, _ in pool)))
+            return card
         featured = [p.key for p in usable if not p.bonus][:MAX_FEATURED] or [usable[0].key]
         return self.monthly(featured, theme.event_key, rng)

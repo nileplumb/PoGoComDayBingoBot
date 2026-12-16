@@ -40,21 +40,31 @@ class StubHttp:
 
 
 class StubIcons:
-    def __init__(self, hero=None) -> None:
+    def __init__(self, hero=None, shiny_missing=False) -> None:
+        self.shiny_missing = shiny_missing
         self.requests: list[tuple[str, str, bool]] = []
+        self.type_requests: list = []
         self.hero, self.hero_requests = hero, []
 
     def fetch_image(self, url):
         self.hero_requests.append(url)
         return self.hero
 
-    def type_icon(self, base_url, type_name):
+    def type_icon(self, base_url, type_ref):
         from bingobot.imaging.icons import type_icon
-        return type_icon(type_name)
+        self.type_requests.append(type_ref)
+        return type_icon(type_ref)
 
     def get(self, base_url, ref, shiny=False):
         self.requests.append((base_url, ref.name, shiny))
-        return fake_sprite(shiny=shiny)
+        image = fake_sprite(shiny=shiny and not self.shiny_missing)
+        if shiny and self.shiny_missing:
+            image.info["uicons_exact"] = False  # the repo had no shiny: the standard icon was used
+        return image
+
+    def inspect(self, base_url):
+        from bingobot.imaging.icons import RepoReport
+        return RepoReport(True, 1000, 900, True, 18, False)
 
 
 def png_bytes(size=(64, 64)) -> bytes:

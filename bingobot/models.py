@@ -21,6 +21,20 @@ class PokemonRef:
 
 
 @dataclass
+class FeaturedAttack:
+    """A Community Day special attack: which Pokémon to evolve, what it becomes, and the attack with its type."""
+
+    pokemon: PokemonRef  # the featured Pokémon whose evolution line this belongs to (Pawniard)
+    evolution: PokemonRef  # the evolved Pokémon that learns it (Kingambit)
+    move: str  # the attack's name exactly as the article gives it
+    category: str = "charged"  # "fast" | "charged"
+    move_id: int | None = None  # from the masterfile
+    move_type_id: int | None = None  # from the masterfile's move definition (17 = Dark), never inferred
+    availability: str | None = None  # where the masterfile lists it for that Pokémon, e.g. "elite charged"
+    via: str | None = None  # the stage the player evolves, e.g. "Bisharp"
+
+
+@dataclass
 class Theme:
     kind: str  # "monthly" or "year_end"
     title: str
@@ -31,9 +45,10 @@ class Theme:
     manual: bool = False  # set by an admin; scraping will not overwrite it
     hero_url: str | None = None  # the news post's header image, used as the card background
     event_dates: list[str] = field(default_factory=list)  # ISO dates of the event day(s), when the news page says
-    evolution: PokemonRef | None = None  # featured evolution shown top right (hero cards)
-    move: str | None = None  # its featured charge move, e.g. "Frenzy Plant"
-    move_type: str | None = None  # that move's type, e.g. "grass"
+    attacks: list[FeaturedAttack] = field(default_factory=list)  # featured evolution attacks (scraped or set by an admin)
+    evolution: PokemonRef | None = None  # (older manual themes: replaced by attacks)
+    move: str | None = None
+    move_type: str | None = None
 
     @property
     def ends_on(self) -> date | None:
@@ -46,4 +61,10 @@ class Theme:
     def from_dict(cls, raw: dict) -> Theme:
         pokemon = [PokemonRef(**p) for p in raw.get("pokemon", [])]
         evolution = PokemonRef(**raw["evolution"]) if raw.get("evolution") else None
-        return cls(**{**raw, "pokemon": pokemon, "evolution": evolution})
+        attacks = [FeaturedAttack(**{**a, "pokemon": PokemonRef(**a["pokemon"]), "evolution": PokemonRef(**a["evolution"])})
+                   for a in raw.get("attacks", [])]
+        theme = cls(**{**raw, "pokemon": pokemon, "evolution": evolution, "attacks": attacks})
+        if not attacks and evolution is not None and theme.move and pokemon:  # a manual theme saved by an older version
+            from .stats.models import type_icon_id
+            theme.attacks = [FeaturedAttack(pokemon[0], evolution, theme.move, "charged", move_type_id=type_icon_id(theme.move_type))]
+        return theme

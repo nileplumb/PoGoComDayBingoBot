@@ -1,4 +1,6 @@
 import datetime as dt
+from datetime import date
+from urllib.parse import urljoin
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,7 @@ from helpers import bundled_stats
 
 FIX = ROOT / "tests/fixtures"
 MARKERS = ["every pokemon", "previous community days"]
+PAWNIARD_URL = "https://pokemongo.com/en/news/communityday-november-2026-pawniard"
 
 
 class ParseTests(unittest.TestCase):
@@ -29,18 +32,22 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(all(p.shiny for p in event.pokemon))
         self.assertNotIn("Ninetales", names)  # Featured Attacks section is out of scope
 
-    def test_monthly_page(self):
-        event = parse_page((FIX / "monthly.html").read_text(), "https://pokemongo.com/news/community-day-january-2027", MARKERS)
+    def test_monthly_page_with_the_pokemon_in_a_sentence(self):
+        event = parse_page((FIX / "pawniard_november.html").read_text(), PAWNIARD_URL, MARKERS)
         self.assertEqual(event.kind, "monthly")
-        self.assertEqual([p.name for p in event.pokemon], ["Seedot"])
-        self.assertEqual(event.title, "Seedot Community Day")
-        self.assertEqual((event.year, event.month), (2027, 1))
+        self.assertEqual([p.name for p in event.pokemon], ["Pawniard"])  # "Pawniard will appear more frequently in the wild"
+        self.assertEqual(event.title, "November 2026 Community Day: Pawniard")
+        self.assertEqual((event.year, event.month), (2026, 11))
+        self.assertEqual(event.dates, [date(2026, 11, 21)])  # the "Updated on October 28" note is not an event day
 
     def test_hero_image_url_is_taken_from_og_image_and_made_absolute(self):
         year = parse_page((FIX / "year_end.html").read_text(), "https://pokemongo.com/news/community-day-december-2026", MARKERS)
-        monthly = parse_page((FIX / "monthly.html").read_text(), "https://pokemongo.com/news/community-day-january-2027", MARKERS)
-        self.assertEqual(year.hero_url, "https://pokemongo.com/img/roundup.jpg")
-        self.assertEqual(monthly.hero_url, "https://pokemongo.com/img/seedot.jpg")
+        monthly = parse_page((FIX / "pawniard_november.html").read_text(), PAWNIARD_URL, MARKERS)
+        self.assertTrue(year.hero_url.startswith("https://lh3.googleusercontent.com/U20h"))
+        self.assertTrue(monthly.hero_url.startswith("https://lh3.googleusercontent.com/t5O4"))
+        self.assertEqual(urljoin("https://pokemongo.com/news/x", "/img/a.jpg"), "https://pokemongo.com/img/a.jpg")  # relative links are made absolute
+        relative = parse_page('<meta property="og:image" content="/img/hero.jpg"><h2>Featured Pokémon</h2><ul><li>Gible*</li></ul>', "https://pokemongo.com/news/x", [])
+        self.assertEqual(relative.hero_url, "https://pokemongo.com/img/hero.jpg")
         html = "<h2>Featured Pokémon</h2><ul><li>Gible*</li></ul>"
         self.assertIsNone(parse_page(html, "https://x", []).hero_url)  # fine without one
 
@@ -66,9 +73,9 @@ class ScraperTests(unittest.TestCase):
         self.assertIn("https://pokemongo.com/news/community-day-january-2027", scraper.http.calls)
 
     def test_falls_back_to_alternate_domain(self):
-        pages = {"https://pokemongolive.com/news/community-day-january-2027": (FIX / "monthly.html").read_text()}
+        pages = {"https://pokemongolive.com/news/community-day-january-2027": (FIX / "pawniard_november.html").read_text()}
         events = self.scraper(pages).fetch()
-        self.assertEqual([e.pokemon[0].name for e in events], ["Seedot"])
+        self.assertEqual([e.pokemon[0].name for e in events], ["Pawniard"])
 
     def test_robots_refusal_propagates(self):
         scraper = self.scraper({"https://pokemongo.com/news/community-day-december-2026": RobotsDisallowed("no")})
@@ -82,24 +89,45 @@ class ScraperTests(unittest.TestCase):
 
 class NameTests(unittest.TestCase):
     def setUp(self):
-        self.resolver = NameResolver(bundled_stats(), {"VULPIX_ALOLA": 61})
+        self.resolver = NameResolver(bundled_stats())
 
-    def test_plain_and_regional(self):
+    def test_plain_and_regional_forms_are_separate_entries(self):
         plain = self.resolver.resolve("Vulpix*")
         regional = self.resolver.resolve("Alolan Vulpix")
-        self.assertEqual((plain.key, plain.dex), ("VULPIX", 37))
-        self.assertEqual((regional.key, regional.dex, regional.form_id), ("VULPIX_ALOLA", 37, 61))
+        self.assertEqual((plain.key, plain.dex, plain.form_id), ("VULPIX", 37, 55))
+        self.assertEqual((regional.key, regional.dex, regional.form_id), ("VULPIX_ALOLA", 37, 56))
+
+    def test_a_plain_name_is_the_default_form_never_a_regional_one(self):
+        zorua = self.resolver.resolve("Zorua")
+        self.assertEqual((zorua.key, zorua.form_id), ("ZORUA", 2108))
+        hisuian = self.resolver.resolve("Hisuian Zorua")
+        self.assertEqual((hisuian.key, hisuian.form_id), ("ZORUA_HISUIAN", 2796))
+
+    def test_newer_pokemon_resolve_too(self):
+        for name, dex in (("Grookey", 810), ("Lechonk", 915), ("Frigibax", 996), ("Kingambit", 983)):
+            self.assertEqual(self.resolver.resolve(name).dex, dex, name)
 
     def test_unknown_is_kept_unresolved(self):
-        ref = self.resolver.resolve("Frigibax")  # newer than the bundled 2020 snapshot
+        ref = self.resolver.resolve("Fakemon")
         self.assertFalse(ref.resolved)
-        self.assertEqual(ref.name, "Frigibax")
+        self.assertEqual(ref.name, "Fakemon")
+
+    def test_unknown_form_words_fall_back_to_the_default_form_with_a_warning(self):
+        with self.assertLogs("bingobot.scraping.names", level="WARNING"):
+            ref = self.resolver.resolve("Sparkly Vulpix")
+        self.assertEqual(ref.key, "VULPIX")
 
     def test_punctuation(self):
         self.assertEqual(normalise("Mr. Mime"), "MR_MIME")
         self.assertEqual(normalise("Farfetch’d"), "FARFETCHD")
         self.assertEqual(self.resolver.resolve("Farfetch'd").key, "FARFETCHD")
         self.assertEqual(self.resolver.resolve("Mr. Mime").key, "MR_MIME")
+        self.assertEqual(self.resolver.resolve("Nidoran♀").key, "NIDORAN_FEMALE")
+
+    def test_every_regional_adjective_the_game_uses(self):
+        for words, expected in (("Galarian Meowth", "MEOWTH_GALARIAN"), ("Hisuian Growlithe", "GROWLITHE_HISUIAN"),
+                                ("Paldean Wooper", "WOOPER_PALDEA"), ("Alolan Ninetales", "NINETALES_ALOLA")):
+            self.assertEqual(self.resolver.resolve(words).key, expected, words)
 
 
 class FakeResponse:

@@ -28,7 +28,7 @@ Samples (placeholder sprites, since the dev sandbox had no network): `docs/sampl
 
 ## Quick start (self-hosted)
 
-Needs **Python 3.10 or newer** (`python3 --version`).
+Runs on **Python 3.12** (`python3 --version`).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
@@ -101,12 +101,81 @@ are needed.
 | `/bingo theme set pokemon:<names> [kind] [title] [evolution] [move] [move_type] [hero_url]` | Manage Server | Override the theme for this server, e.g. `Gible`, or `Sandshrew, Alolan Sandshrew`; the optional fields fill the hero header (evolution sprite, charge move box, news header image) |
 | `/bingo theme clear` | Manage Server | Back to the scraped theme |
 | `/bingo theme refresh` | Manage Server | Scrape the news pages now (manual trigger) |
-| `/bingo uicons url:<repo>` | Manage Server | Choose the icon repository (checks it contains `pokemon/25.png`) |
+| `/bingo uicons url:<repo>` | Manage Server | Choose the icon repository: paste its root or the link to its `index.json`. The bot checks it and reports what it found |
 | `/bingo reroll member:<m>` | Manage Server | Give one member a new card for this event |
 | `/bingo stats-refresh` | Manage Server | Re-download base stats now |
 
-`/bingo uicons` accepts the raw folder (`https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS`), the same with
-`/pokemon` on the end, or a `github.com/<owner>/<repo>/tree/<branch>/<path>` URL.
+`/bingo uicons` accepts the repo root (`https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS`), the link to its
+`index.json` (the same with `/index.json` on the end), or a `github.com/<owner>/<repo>/tree|blob/...` link.
+
+## Pokémon data (WatWowMap masterfile)
+
+The default data source is WatWowMap's raw masterfile,
+`https://raw.githubusercontent.com/WatWowMap/Masterfile-Generator/refs/heads/master/master-latest-raw.json` (set in
+`config/sources.yaml`, so it can be changed). It provides, per species **and per form**: name, Pokédex number, form id, types, base stats,
+evolutions, and the quick / charged / elite move lists, plus every move's type. The bot:
+
+* resolves what an article says ("Alolan Vulpix", "Zorua", "Mr. Mime") to a species and form by the masterfile's own names. A name with
+  no form is the species' **default** form (a plain "Zorua" is never the Hisuian one). Nothing is hard-coded per Pokémon;
+* takes **typing and stats per form** (Vulpix is Fire, Alolan Vulpix is Ice; Hisuian Zorua has its own stats), with one icon per type, two for
+  dual types;
+* uses the game's form id as the UICONS `_f` number, so no hand-kept mapping exists any more (`config/form_ids.json` and
+  `tools/gen_form_ids.mjs` were removed);
+* validates every download (it must parse, hold moves and types, have sane stats and not be much smaller than the data in use) before it
+  replaces anything, keeps the last good copy if GitHub or the network is down, and detects the format automatically, so a Game Master
+  URL listed as a backup source also works;
+* ships a snapshot of the masterfile (`bingobot/stats/snapshot.json`), so a fresh install works offline with current data. Rebuild it with
+  `python tools/build_snapshot.py master-latest-raw.json`.
+
+**Data the masterfile doesn't have, and what supplies it:**
+* **CP multipliers and gender ratios** come from `bingobot/stats/supplementary.json` (from a Game Master) and can be refreshed from the Game
+  Master URL under `supplementary_sources`. Species newer than that Game Master (all of Gen 8 and 9, e.g. Lechonk) have **no gender
+  data**: their gender squares use a 50/50 split unless you set `gender_overrides` in `config/squares.yaml`, and a genderless species among
+  them would not be recognised as genderless.
+* **Primary/secondary type order:** the masterfile lists dual types sorted by id (Charizard comes out as Flying, Fire), so the two type
+  icons are shown in that order, not always primary-first. Both are always shown.
+* Costume forms (event outfits) are not treated as separate forms.
+
+## Events, featured attacks and card contents
+
+* **Finding posts:** the Community Day posts are discovered from the news index (`news_index_urls`), because their addresses vary
+  (`community-day-december-2026`, `communityday-november-2026-pawniard`); guessing predictable addresses is only a fallback.
+* **Reading a post:** the Pokémon (a bullet list on a roundup, a sentence such as "Pawniard will appear more frequently" on a normal month),
+  the days, the header image, the event dates and the **Featured Attack(s)**: "Evolve X to get a Y that knows the Fast/Charged Attack Z".
+* **Featured attacks:** Y (with its form: "Alolan Ninetales" is not "Ninetales") is looked up in the masterfile and linked to the featured
+  Pokémon whose evolution line contains it; Z is looked up in the move table and its **type comes from the move's own definition**, never
+  from the Pokémon's typing or the move's name (Kowtow Cleave is move 615, type 17, Dark, although Kingambit is Dark/Steel and Thievul's
+  Icy Wind is Ice on a Dark Pokémon). Availability is checked in all four move lists, including the elite ones; a featured attack the
+  masterfile does not list for that form is logged as a warning (this happens today for Alolan Ninetales' Chilling Water) but still
+  resolves.
+* **Where they show:** the evolved Pokémon, the attack name and its type icon appear on single-Pokémon cards with the header image (the
+  box on the right) and as a chip under each side's sprite on multi-Pokémon days (Vulpix and Alolan Vulpix each show their own evolution
+  and attack). The year-end roundup has no room for 14 attacks and does not show them.
+* **Year-end squares:** each distinct Pokémon form appears at most once (Vulpix and Alolan Vulpix are separate entries). With more Pokémon than
+  squares a random subset is drawn; with fewer, every Pokémon is used and the remaining squares become **shiny placeholders** (a sparkle
+  square labelled "Shiny") at random positions. A placeholder is not a Pokémon, is not counted as one and, like the free square, needs no
+  verification. The finished card is checked before rendering (no duplicates, nothing missing, the right number of placeholders) and an error is
+  logged if anything is wrong. A monthly card is different by design: all its squares are CP ranges for the one featured Pokémon
+  (or alternate between a form and its original).
+* Event Pokémon the masterfile doesn't know are logged as errors and left off the card.
+
+## UICONS standard
+
+The bot follows the [UICONS standard](https://github.com/UIcons/UIcons) for the two folders it uses, `pokemon` and `type`:
+
+* **The pointer** is the repo root or the link to its `index.json`. The index (folder → file list, nested folders and stray root entries
+  tolerated) is fetched and cached for 6 hours, so the bot knows what exists without requesting missing files. If a repo has no usable
+  index, the same candidates are probed one by one instead.
+* **File names** follow `pokemon/<id>[_b][_e][_f{form}][_c][_g][_a][_s].png` in that order, and `type/<id>.png` (1 normal … 18 fairy).
+* **Fallbacks**, applied in order: the shiny of the right form, then the standard icon of the right form, then the shiny of the base
+  species, then the base species, and finally the **substitute `pokemon/0.png`** if the repo has nothing for that Pokémon. So a missing shiny
+  shows the standard icon (and the squares keep a two-tone look using a darker tint), and a Pokémon the repo doesn't have yet shows the
+  substitute doll rather than breaking the card.
+* Missing type icons fall back to the bot's bundled set.
+* `/bingo uicons` (and `python tools/check_icons.py <link>`) report what a repo contains: Pokémon and shiny counts, type icons x/18, and
+  whether `0.png` is present.
+
+Not used by the bot (so not checked): the `gym`, `raid`, `invasion`, `pokestop`, `reward`, `weather` ... folders.
 
 ## How it works
 
@@ -195,20 +264,14 @@ fixtures, rendering of both layouts (checked visually against your Gible card), 
 **Not verified here (no network or packages in the dev sandbox):**
 * **The Discord layer** (`bingobot/bot/`) was only syntax-checked: `discord.py` wasn't installable. Expect to run it once and fix any small
   API slip.
-* **Live scraping.** `tests/fixtures/year_end.html` is *reconstructed* from the page's structure, not a raw capture. Run
-  `python tools/check_scrape.py https://pokemongo.com/news/community-day-december-2026 --save tests/fixtures/year_end.html` first.
-  The monthly page layout is the least certain part; `/bingo theme set` is the fallback.
-* **The PokeMiners URL** in `sources.yaml` is my best guess at its layout; check it, and that it is still being updated.
-* **UICONS form filenames** (`_f<id>`) and `tools/gen_form_ids.mjs` follow my understanding of the standard and the package; unrun.
-* **Stale snapshot:** the bundled stats are from July 2020 (up to dex #865). Newer species (e.g. Lechonk, Frigibax) get no CP data until
-  a stats source succeeds. Such Pokémon are reported as "no stats yet" and left out of cards.
+* **Live downloads.** Nothing here has fetched from GitHub or pokemongo.com. The masterfile parser was run on the real
+  `master-latest-raw.json`; the scraper was written against the real text and structure of the November (Pawniard) and December posts and
+  the news index, but its fixtures are *reconstructions* of those pages, not raw HTML captures. Run
+  `python tools/check_scrape.py <post url>` on the bot's machine to confirm what it sees (it lists the Pokémon, dates, header image and
+  featured attacks), and `python tools/check_icons.py` for the icon repository.
+* **UICONS** lookup was tested against your `PkmnHomeIcons` index.json, not the live repo.
 * `ruff` wasn't available, so formatting hasn't been run.
-* **Header artwork from the news post** was tested with the header from your workflow example, not a live download. The bot takes
-  the post's `og:image`; if a page has none (or the download fails) the card uses a colour gradient instead. The evolution + move box
-  is rendered from theme fields you set with `/bingo theme set`; scraping them from the news page is **not built**, because I have not seen
-  a real monthly page to parse.
-* **Legacy cards by hand:** the CP values in the Sandshrew and Ageo-style layouts were checked against your PSD (all of Sandshrew's
-  match). The monthly Game Master snapshot is from 2020, so newer species (like Grookey's line) need a stats refresh first.
+* **Header artwork** was tested with the header from your workflow example, not a live download.
 
 ## Verification, staff review and results
 

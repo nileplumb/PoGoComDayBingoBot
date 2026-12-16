@@ -11,6 +11,17 @@ RGB = tuple[int, int, int]
 
 
 @dataclass
+class AttackAsset:
+    """A featured evolution attack, ready to draw: the evolved Pokémon, the attack's name and its type icon."""
+
+    evolution: Image.Image | None
+    move_name: str
+    move_icon: Image.Image | None
+    owner: int = 0  # index (in the card's featured Pokémon order) of the Pokémon whose evolution line this belongs to
+    category: str = "charged"
+
+
+@dataclass
 class RenderAssets:
     """Everything the renderer needs, already fetched. The renderer does no I/O."""
 
@@ -22,12 +33,10 @@ class RenderAssets:
     cell_sprites: dict[int, Image.Image] = field(default_factory=dict)  # per-square art (year-end)
     colours: list[RGB] = field(default_factory=list)  # square tints: [even squares, odd squares]
     hero: Image.Image | None = None  # news-post header image (monthly, single Pokémon)
-    evolution: Image.Image | None = None  # featured evolution shown top right in hero mode
-    move_name: str | None = None  # featured charge move, drawn in a box under the evolution
-    move_icon: Image.Image | None = None  # that move's type icon
-    # Extended mode (monthly): one CP table per featured Pokémon, plus its type icon for dual days.
+    attacks: list[AttackAsset] = field(default_factory=list)  # featured evolution attacks (hero and multi-Pokémon cards)
+    # Extended mode (monthly): one CP table per featured Pokémon, plus that form's type icon(s): one or two per Pokémon.
     cp_tables: list[dict[int, int]] = field(default_factory=list)
-    type_icons: list[Image.Image | None] = field(default_factory=list)
+    type_icons: list[list[Image.Image]] = field(default_factory=list)
 
 
 class ImageGenerator(Protocol):

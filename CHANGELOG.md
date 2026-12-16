@@ -53,6 +53,24 @@ Clembot (a Meowth fork) is a general Pokémon GO community bot. Only its Communi
 - Gender squares use the supplied round icons; the roundup card shows the blog header whole and sharp at the top (with a soft copy as the backdrop); type icons come from the UICONS repo
   (`type/1.png`...`18.png`) with the bundled set as a fallback; dual-day extended mode re-centres the bonus block.
 
+### WatWowMap masterfile, forms, featured attacks and card fixes
+- **Default data source is WatWowMap's raw masterfile** (species, forms, per-form types and stats, evolutions, moves). Validation, caching and
+  last-known-good retention kept; the bundled snapshot is now the masterfile; the Game Master is a backup and supplies CP multipliers and gender.
+- **Fixed the December card:** seven Gen 8/9 Pokémon were missing because the bundled data was the 2020 Game Master; duplicates came from topping up
+  a short pool with random picks *with replacement*. Now each form appears once, shortfalls become random **shiny placeholders**, and the card is
+  validated before rendering.
+- **Forms:** Vulpix and Alolan Vulpix resolve to their own typing, stats, evolutions and UICONS ids (`_f55` / `_f56`, falling back to the base
+  image); plain names mean the default form (Zorua is `570`, not Hisuian). `config/form_ids.json` and `tools/gen_form_ids.mjs` are gone.
+- **Featured attacks** are scraped, linked to the evolution line and typed from the masterfile's move definition; shown with their type icon.
+- **Scraper:** reads prose "Featured Pokémon" pages, event dates from the article, and finds posts through the news index.
+- Per-form type icons (two for dual types) in extended mode; header clusters no longer collide with the Day pills.
+- Python 3.12 target.
+
+### UICONS standard
+- Reads the repo's `index.json` (the pointer can be the root or the `index.json` link); existence is checked locally instead of probing.
+- Standard flag order and fallbacks: shiny form -> plain form -> shiny base -> base -> `pokemon/0.png` substitute; missing type icons fall back to bundled.
+- `/bingo uicons` and `tools/check_icons.py` report what the repo contains. Tested against the Pokémon Home style repo's real index.
+
 ### Added
 Stats from any Game Master URL (ordered fallbacks, validation, cache, bundled snapshot); news-page scraper with robots.txt, rate
 limiting, retries and caching; UICONS icon lookup (admin-configurable); scheduled refresh jobs; admin theme override.

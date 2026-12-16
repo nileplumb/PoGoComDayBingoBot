@@ -39,6 +39,14 @@ event = parse_page(html, args.target, cfg.get("year_end_markers", []), cfg.get("
 if event is None:
     sys.exit("No 'Featured Pokémon' section with Pokémon found. The page layout may differ from what the parser expects.")
 print(f"{event.kind}: {event.title!r} ({event.year}-{event.month})")
+print(f"dates: {', '.join(d.isoformat() for d in event.dates) or 'none found'}   header image: {event.hero_url or 'none'}")
 for p in event.pokemon:
     flags = " ".join(f for f, on in (("bonus", p.bonus), ("shiny", p.shiny)) if on)
     print(f"  {p.name:<20} {p.day or '-':<9} {flags}")
+if event.attacks:
+    print("\nfeatured attacks:")
+    for a in event.attacks:
+        parent = f" ({a.parent_name}'s evolution)" if a.parent_name else ""
+        print(f"  evolve {a.from_name}{parent} -> {a.to_name}: {a.category} attack {a.move}")
+else:
+    print("\nno featured attacks found")

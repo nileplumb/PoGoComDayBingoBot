@@ -312,12 +312,12 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         await interaction.followup.send(result.message, ephemeral=True)
 
     @bingo.command(name="uicons", description="Set the UICONS repository used for Pokémon images (admin)")
-    @app_commands.describe(url="Raw/GitHub URL of the UICONS folder (the one containing pokemon/)")
+    @app_commands.describe(url="Link to the UICONS repo root or to its index.json")
     @admin
     async def uicons(interaction: discord.Interaction, url: str) -> None:
         await interaction.response.defer(ephemeral=True)
-        base = await asyncio.to_thread(service.set_uicons, interaction.guild_id, url)
-        await interaction.followup.send(f"Icons will now come from {base}", ephemeral=True)
+        result = await asyncio.to_thread(service.set_uicons, interaction.guild_id, url)
+        await interaction.followup.send(f"Icons will now come from {result.base}\n{result.summary}", ephemeral=True)
 
     @bingo.command(name="stats-refresh", description="Re-download Pokémon base stats now (admin)")
     @admin

@@ -8,7 +8,7 @@ from helpers import ROOT, bundled_stats, fake_sprite, load_hero, pixels
 from stubs import StubHttp, png_bytes
 
 from bingobot.cards import Card, CardGenerator, Cell
-from bingobot.imaging import PillowImageGenerator, RenderAssets, UiconsProvider, normalise_uicons_base
+from bingobot.imaging import AttackAsset, PillowImageGenerator, RenderAssets
 from bingobot.imaging.colours import dominant_colour
 from bingobot.imaging.icons import type_icon
 from bingobot.imaging import pillow_renderer as pr
@@ -120,11 +120,19 @@ class HeroTests(unittest.TestCase):
 
     def test_evolution_and_move_box_render(self):
         base = decode(RENDER.generate(monthly_card(), basic_assets(hero=HERO))).convert("RGB")
-        full = decode(RENDER.generate(monthly_card(), basic_assets(
-            hero=HERO, evolution=fake_sprite((80, 100, 70), 300), move_name="Frenzy Plant", move_icon=type_icon("grass")))).convert("RGB")
+        attack = AttackAsset(fake_sprite((80, 100, 70), 300), "Kowtow Cleave", type_icon(17))
+        full = decode(RENDER.generate(monthly_card(), basic_assets(hero=HERO, attacks=[attack]))).convert("RGB")
         box = full.crop((392, 112, 508, 135))
         self.assertGreater(sum(1 for px in pixels(box) if min(px) > 235), 1500)  # white move box
         self.assertNotEqual(base.crop((380, 0, 514, 140)).tobytes(), full.crop((380, 0, 514, 140)).tobytes())
+
+    def test_two_attacks_stack_without_overlapping(self):
+        attacks = [AttackAsset(fake_sprite((80, 100, 70), 300), "Frenzy Plant", type_icon(12)),
+                   AttackAsset(fake_sprite((70, 90, 120), 300), "Sucker Punch", type_icon(17), category="fast")]
+        img = decode(RENDER.generate(monthly_card(), basic_assets(hero=HERO, attacks=attacks))).convert("RGB")
+        for top in (46, 114):  # each attack's white box
+            box = img.crop((386, top, 510, top + 22))
+            self.assertGreater(sum(1 for px in pixels(box) if min(px) > 235), 1200)
 
 
 class HeaderLayoutTests(unittest.TestCase):
@@ -217,11 +225,20 @@ class ExtendedModeTests(unittest.TestCase):
         tables = [GEN.cp_table("SANDSHREW"), GEN.cp_table("SANDSHREW_ALOLA")]
         colours = [(130, 90, 60), (60, 140, 150)]
         no_icons = decode(RENDER.generate(monthly_card(), basic_assets(cp_tables=tables, colours=colours), extended=True)).convert("RGB")
-        icons = [type_icon("POKEMON_TYPE_GROUND"), type_icon("POKEMON_TYPE_ICE")]
+        icons = [[type_icon(5)], [type_icon(15), type_icon(9)]]  # Sandshrew is Ground; Alolan Sandshrew is Ice/Steel: two icons
         with_icons = decode(RENDER.generate(monthly_card(), basic_assets(cp_tables=tables, colours=colours, type_icons=icons), extended=True)).convert("RGB")
         self.assertNotEqual(no_icons.crop((40, 535, 130, 570)).tobytes(), with_icons.crop((40, 535, 130, 570)).tobytes())
         a_cell, b_cell = no_icons.getpixel((50 + 14, 600)), no_icons.getpixel((50 + 50, 600))
         self.assertNotEqual(a_cell, b_cell)  # each Pokémon's column has its own highlight colour
+
+    def test_single_pokemon_shows_its_type_icons_too_and_dual_types_show_two(self):
+        table = [GEN.cp_table("GIBLE")]
+        none = decode(RENDER.generate(monthly_card(), basic_assets(cp_tables=table), extended=True)).convert("RGB")
+        one = decode(RENDER.generate(monthly_card(), basic_assets(cp_tables=table, type_icons=[[type_icon(16)]]), extended=True)).convert("RGB")
+        two = decode(RENDER.generate(monthly_card(), basic_assets(cp_tables=table, type_icons=[[type_icon(16), type_icon(5)]]), extended=True)).convert("RGB")
+        region = (50, 538, 130, 574)
+        self.assertNotEqual(none.crop(region).tobytes(), one.crop(region).tobytes())
+        self.assertNotEqual(one.crop(region).tobytes(), two.crop(region).tobytes())
 
 
 class GenderIconTests(unittest.TestCase):
@@ -246,21 +263,6 @@ class GenderIconTests(unittest.TestCase):
     def test_icon_files(self):
         self.assertEqual(pr.gender_icon("\u2642").size, (68, 68))
         self.assertIsNone(pr.gender_icon("X"))
-
-
-class RepoTypeIconTests(unittest.TestCase):
-    def test_type_icon_comes_from_the_repo_when_present(self):
-        base = "https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS"
-        http = StubHttp({f"{base}/type/5.png": png_bytes((40, 30))})
-        icon = UiconsProvider(http).type_icon(base, "POKEMON_TYPE_GROUND")
-        self.assertEqual(icon.size, (40, 30))
-        self.assertEqual(http.calls, [f"{base}/type/5.png"])  # ground = 5, in the agreed numbering
-
-    def test_falls_back_to_the_bundled_set(self):
-        icon = UiconsProvider(StubHttp()).type_icon("https://example.test/UICONS", "ice")
-        self.assertEqual(icon.size, type_icon("ice").size)
-        self.assertIsNone(UiconsProvider(StubHttp()).type_icon("https://example.test/UICONS", "sparkly"))
-        self.assertIsNone(UiconsProvider(StubHttp()).type_icon("https://example.test/UICONS", None))
 
 
 class TypeIconTests(unittest.TestCase):
@@ -380,52 +382,6 @@ class YearEndTests(unittest.TestCase):
             img = decode(png).convert("L")
             low, high = img.crop((0, img.height - 5, 514, img.height)).getextrema()
             self.assertLess(high - low, 40)
-
-
-class UiconsTests(unittest.TestCase):
-    def test_base_url_normalisation(self):
-        raw = "https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS"
-        self.assertEqual(normalise_uicons_base(raw), raw)
-        self.assertEqual(normalise_uicons_base(raw + "/"), raw)
-        self.assertEqual(normalise_uicons_base(raw + "/pokemon"), raw)
-        self.assertEqual(normalise_uicons_base("https://github.com/nileplumb/PkmnShuffleMap/tree/master/UICONS"), raw)
-        self.assertEqual(normalise_uicons_base("https://github.com/UIcons/UIcons"),
-                         "https://raw.githubusercontent.com/UIcons/UIcons/HEAD")
-        with self.assertRaises(ValueError):
-            normalise_uicons_base("http://insecure.example/x")
-        with self.assertRaises(ValueError):
-            normalise_uicons_base("file:///etc")
-
-    def test_candidates(self):
-        provider = UiconsProvider(StubHttp())
-        self.assertEqual(provider.candidates(PokemonRef("Pikachu", "PIKACHU", 25), False), ["25.png"])
-        self.assertEqual(provider.candidates(PokemonRef("Pikachu", "PIKACHU", 25), True), ["25_s.png"])
-        form = PokemonRef("Alolan Vulpix", "VULPIX_ALOLA", 37, form_id=61)
-        self.assertEqual(provider.candidates(form, True), ["37_f61_s.png", "37_s.png"])
-        self.assertEqual(provider.candidates(PokemonRef("Unknown"), False), [])
-
-    def test_fetch_uses_exact_url_from_the_brief(self):
-        base = "https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS"
-        http = StubHttp({f"{base}/pokemon/25.png": png_bytes(), f"{base}/pokemon/25_s.png": png_bytes()})
-        provider = UiconsProvider(http)
-        self.assertIsNotNone(provider.get(base, PokemonRef("Pikachu", "PIKACHU", 25)))
-        self.assertIsNotNone(provider.get(base, PokemonRef("Pikachu", "PIKACHU", 25), shiny=True))
-        self.assertEqual(http.calls, [f"{base}/pokemon/25.png", f"{base}/pokemon/25_s.png"])
-
-    def test_form_falls_back_to_base_icon(self):
-        base = "https://example.test/UICONS"
-        http = StubHttp({f"{base}/pokemon/37.png": png_bytes()})
-        icon = UiconsProvider(http).get(base, PokemonRef("Alolan Vulpix", "VULPIX_ALOLA", 37, form_id=61))
-        self.assertIsNotNone(icon)
-        self.assertEqual(http.calls, [f"{base}/pokemon/37_f61.png", f"{base}/pokemon/37.png"])
-
-    def test_nothing_found_returns_none(self):
-        self.assertIsNone(UiconsProvider(StubHttp()).get("https://example.test/U", PokemonRef("X", "X", 1)))
-
-    def test_fetch_image_for_the_hero(self):
-        http = StubHttp({"https://cdn.example/hero.jpg": png_bytes((200, 100))})
-        self.assertEqual(UiconsProvider(http).fetch_image("https://cdn.example/hero.jpg").size, (200, 100))
-        self.assertIsNone(UiconsProvider(StubHttp()).fetch_image("https://cdn.example/missing.jpg"))
 
 
 if __name__ == "__main__":

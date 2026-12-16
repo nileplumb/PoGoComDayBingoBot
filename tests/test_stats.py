@@ -60,10 +60,10 @@ class ParseTests(unittest.TestCase):
 
 
 class TypeTests(unittest.TestCase):
-    def test_types_parsed_from_the_game_master(self):
+    def test_types_are_numeric_ids_from_the_masterfile(self):
         stats = bundled_stats()
-        self.assertEqual(stats.species["SANDSHREW"].types, ("POKEMON_TYPE_GROUND",))
-        self.assertEqual(stats.species["SANDSHREW_ALOLA"].types, ("POKEMON_TYPE_ICE", "POKEMON_TYPE_STEEL"))
+        self.assertEqual(stats.species["SANDSHREW"].types, (5,))  # ground
+        self.assertEqual(set(stats.species["SANDSHREW_ALOLA"].types), {15, 9})  # ice + steel (the masterfile sorts dual types by id)
         self.assertTrue(all(s.types for s in stats.species.values()))
 
     def test_icon_numbering_matches_the_supplied_set(self):
@@ -71,19 +71,26 @@ class TypeTests(unittest.TestCase):
         order = ["normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
                  "fire", "water", "grass", "electric", "psychic", "ice", "dragon", "dark", "fairy"]
         self.assertEqual([type_icon_id(f"POKEMON_TYPE_{name.upper()}") for name in order], list(range(1, 19)))
+        self.assertEqual([type_icon_id(i) for i in range(1, 19)], list(range(1, 19)))  # ids pass straight through
         self.assertIsNone(type_icon_id("POKEMON_TYPE_NONE"))
+        self.assertIsNone(type_icon_id(0))
+        self.assertIsNone(type_icon_id(19))
 
-    def test_both_legacy_and_newer_type_field_names(self):
+    def test_legacy_game_master_type_fields_become_ids(self):
         raw = [{"templateId": "V0001_POKEMON_BULBASAUR", "data": {"pokemonSettings": {
             "pokemonId": "BULBASAUR", "type": "POKEMON_TYPE_GRASS", "type2": "POKEMON_TYPE_POISON",
             "stats": {"baseAttack": 118, "baseDefense": 111, "baseStamina": 128}}}}]
-        self.assertEqual(parse_game_master(raw).species["BULBASAUR"].types, ("POKEMON_TYPE_GRASS", "POKEMON_TYPE_POISON"))
+        self.assertEqual(parse_game_master(raw).species["BULBASAUR"].types, (12, 4))
 
-    def test_old_caches_without_types_still_load(self):
+    def test_old_caches_with_type_names_or_without_types_still_load(self):
         from bingobot.stats import StatsData
         data = bundled_stats().to_json()
         for entry in data["species"]:
+            entry["types"] = ["POKEMON_TYPE_GRASS", "POKEMON_TYPE_POISON"]  # written by an older version
+        self.assertEqual(StatsData.from_json(data).species["SEEDOT"].types, (12, 4))
+        for entry in data["species"]:
             entry.pop("types")
+            entry.pop("evolutions", None)
         self.assertEqual(StatsData.from_json(data).species["SEEDOT"].types, ())
 
 
@@ -107,7 +114,7 @@ class CpGoldenTests(unittest.TestCase):
         self.assertTrue(635 < half < 667)
 
 
-def make_sources_game_master(timestamp: int, species: int = 450) -> bytes:
+def make_sources_game_master(timestamp: int, species: int = 1030) -> bytes:
     templates = [
         {"templateId": f"V{n:04d}_POKEMON_MON{n}", "data": {"pokemon": {"uniqueId": f"MON{n}",
          "stats": {"baseAttack": 100, "baseDefense": 100, "baseStamina": 100}}}}
@@ -143,14 +150,17 @@ class ProviderTests(unittest.TestCase):
         # a fresh provider now loads the cache rather than the snapshot
         self.assertEqual(self.provider({}).get().source, "b")
 
-    def test_older_source_never_replaces_cache(self):
-        pages = {"https://a.example/gm.json": make_sources_game_master(1000)}  # older than 2020 snapshot
+    def test_older_source_never_replaces_newer_data(self):
+        pages = {"https://a.example/gm.json": make_sources_game_master(2_000_000_000_000),
+                 "https://b.example/gm.json": make_sources_game_master(1000)}
         provider = self.provider(pages, sources=[{"name": "a", "url": "https://a.example/gm.json"}])
-        self.assertFalse(provider.refresh())
-        self.assertNotEqual(provider.get().source, "a")
+        self.assertTrue(provider.refresh())
+        stale = StatsProvider([{"name": "b", "url": "https://b.example/gm.json"}], Path(self.tmp.name), StubHttp(pages), SNAPSHOT, min_species=400)
+        self.assertFalse(stale.refresh())  # a Game Master from 1970 does not replace the newer cached one
+        self.assertEqual(stale.get().timestamp_ms, 2_000_000_000_000)
 
     def test_implausible_download_rejected(self):
-        pages = {"https://a.example/gm.json": make_sources_game_master(2_000_000_000_000, species=10)}
+        pages = {"https://a.example/gm.json": make_sources_game_master(2_000_000_000_000, species=10)}  # truncated
         provider = self.provider(pages, sources=[{"name": "a", "url": "https://a.example/gm.json"}])
         self.assertFalse(provider.refresh())
 

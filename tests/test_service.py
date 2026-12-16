@@ -57,7 +57,7 @@ class ServiceCase(unittest.TestCase):
         self.store = JsonStore(data / "state.json")
         stats = StatsProvider([], data, StubHttp(), ROOT / "bingobot/stats/snapshot.json")
         return BingoService(self.store, stats, scraper or StubScraper(), self.icons, PillowImageGenerator(), RULES,
-                            UICONS, "salt", messages={}, form_ids={}, today=lambda: today)
+                            UICONS, "salt", messages={}, today=lambda: today)
 
 
 class ThemeTests(ServiceCase):
@@ -78,9 +78,9 @@ class ThemeTests(ServiceCase):
         self.assertEqual(service.refresh_theme().theme.kind, "monthly")
 
     def test_unresolved_pokemon_are_reported_not_fatal(self):
-        service = self.make(StubScraper([monthly_event("Frigibax")]))
+        service = self.make(StubScraper([monthly_event("Fakemon")]))
         result = service.refresh_theme()
-        self.assertIn("Frigibax", result.message)
+        self.assertIn("Fakemon", result.message)
         with self.assertRaises(ServiceError):
             self.card(service, 1)  # no stats for it yet: clear message, no crash
 
@@ -135,15 +135,22 @@ class CardTests(ServiceCase):
     def test_guild_uicons_override_and_validation(self):
         service = self.make(StubScraper([monthly_event()]), today=dt.date(2027, 1, 3))
         service.refresh_theme()
-        base = service.set_uicons(1, "https://github.com/someone/icons/tree/main/UICONS")
-        self.assertEqual(base, "https://raw.githubusercontent.com/someone/icons/main/UICONS")
+        result = service.set_uicons(1, "https://github.com/someone/icons/tree/main/UICONS")
+        self.assertEqual(result.base, "https://raw.githubusercontent.com/someone/icons/main/UICONS")
+        self.assertIn("1,000 Pokémon icons", result.summary)
         self.card(service, 1)
-        self.assertEqual(self.icons.requests[-1][0], base)
-        self.icons.get = lambda *a, **k: None  # repo without pokemon/25.png
+        self.assertEqual(self.icons.requests[-1][0], result.base)
+        from bingobot.imaging.icons import RepoReport
+        self.icons.inspect = lambda base: RepoReport(False, 0, 0, False, 0, False)  # neither an index nor pokemon/25.png
         with self.assertRaises(ServiceError):
             service.set_uicons(1, "https://example.test/not-uicons")
         with self.assertRaises(ServiceError):
             service.set_uicons(1, "ftp://nope")
+
+    def test_the_link_to_index_json_is_accepted_as_the_pointer(self):
+        service = self.make()
+        link = "https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json"
+        self.assertEqual(service.set_uicons(1, link).base, "https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS")
 
     def test_card_still_renders_when_icons_are_missing(self):
         service = self.make(StubScraper([monthly_event()]), today=dt.date(2027, 1, 3))
@@ -230,30 +237,50 @@ class DesignFeatureTests(ServiceCase):
         self.assertIsNotNone(assets.hero)  # the blog header is shown at the top of the end-of-year card too
         self.assertEqual(self.icons.hero_requests, ["https://cdn.example/h.jpg"])
         with_hero = Image.open(io.BytesIO(self.card(service, 1).png))
-        self.assertEqual(with_hero.size, (514, 289 + 118 + 4 + 4 * 148 + 6))  # whole 16:9 image, then the strip, then the grid
+        self.assertEqual(with_hero.size, (514, 289 + 142 + 4 + 4 * 148 + 6))  # whole 16:9 image, then the strip, then the grid
         self.icons.hero = None
         self.assertIsNone(self.assets(service)[0].hero)  # failed download: gradient, card still renders
         self.assertEqual(Image.open(io.BytesIO(self.card(service, 1).png)).size, (514, 746))
 
-    def test_evolution_and_move_reach_the_renderer(self):
+    def test_manual_attack_gets_its_type_from_the_masterfile_move_definition(self):
         self.icons = StubIcons(load_hero())
         service = self.make()
-        service.set_manual_theme(1, ["Seedot"], None, "monthly", evolution="Nuzleaf", move="Frenzy Plant",
-                                 move_type="grass", hero_url="https://cdn.example/hero.jpg")
+        service.set_manual_theme(1, ["Pawniard"], None, "monthly", evolution="Kingambit", move="Kowtow Cleave",
+                                 move_type="fairy", hero_url="https://cdn.example/hero.jpg")  # a wrong override is ignored
+        attack = service.theme_for(1).attacks[0]
+        self.assertEqual((attack.pokemon.name, attack.evolution.name, attack.move), ("Pawniard", "Kingambit", "Kowtow Cleave"))
+        self.assertEqual((attack.move_id, attack.move_type_id, attack.availability), (615, 17, "elite charged"))
         assets, _ = self.assets(service)
-        self.assertIsNotNone(assets.evolution)
-        self.assertEqual(assets.move_name, "Frenzy Plant")
-        self.assertIsNotNone(assets.move_icon)
-        self.assertEqual(service.theme_for(1).evolution.name, "Nuzleaf")  # survives the JSON store
+        self.assertEqual([(a.move_name, a.owner) for a in assets.attacks], [("Kowtow Cleave", 0)])
+        self.assertIsNotNone(assets.attacks[0].evolution)
+        self.assertIsNotNone(assets.attacks[0].move_icon)
+        self.assertEqual(self.icons.type_requests[-1], 17)  # the Dark icon
+
+    def test_manual_attack_for_an_unknown_move_needs_a_type(self):
+        service = self.make()
+        with self.assertRaises(ServiceError):
+            service.set_manual_theme(1, ["Pawniard"], None, "monthly", evolution="Kingambit", move="Made Up Move")
+        theme = service.set_manual_theme(1, ["Pawniard"], None, "monthly", evolution="Kingambit", move="Made Up Move", move_type="dark")
+        self.assertEqual(theme.attacks[0].move_type_id, 17)
+
+    def test_older_manual_themes_with_the_old_fields_still_load(self):
+        from bingobot.models import Theme
+        service = self.make()
+        raw = service.set_manual_theme(1, ["Seedot"], None, "monthly").to_dict()
+        raw.update(attacks=[], evolution={"name": "Nuzleaf", "key": "NUZLEAF", "dex": 274, "form_id": 1}, move="Leaf Blade", move_type="grass")
+        theme = Theme.from_dict(raw)
+        self.assertEqual((theme.attacks[0].evolution.name, theme.attacks[0].move, theme.attacks[0].move_type_id), ("Nuzleaf", "Leaf Blade", 12))
 
     def test_evolution_and_move_validation(self):
         service = self.make()
         with self.assertRaises(ServiceError):
-            service.set_manual_theme(1, ["Gible"], None, "monthly", move="Outrage", move_type="sparkly")
+            service.set_manual_theme(1, ["Gible"], None, "monthly", move="Outrage", move_type="sparkly")  # no evolution given
         with self.assertRaises(ServiceError):
             service.set_manual_theme(1, ["Gible"], None, "monthly", evolution="Notamon")
         with self.assertRaises(ServiceError):
             service.set_manual_theme(1, ["Gible"], None, "monthly", hero_url="http://insecure.example/h.jpg")
+        with self.assertRaises(ServiceError):
+            service.set_manual_theme(1, ["Gible"], None, "monthly", evolution="Garchomp", move="Outrage", move_type="sparkly")
 
     def test_year_end_header_groups_by_day(self):
         service = self.make(StubScraper([dated_year_event()]))
@@ -271,6 +298,27 @@ class DesignFeatureTests(ServiceCase):
         assets, _ = self.assets(service)
         self.assertIsNone(assets.day_labels)
         self.assertEqual((len(assets.left), len(assets.right)), (6, 6))
+
+
+class IconFallbackColourTests(ServiceCase):
+    def test_a_missing_shiny_keeps_a_two_tone_checker_with_the_standard_icon_on_both_sides(self):
+        self.icons = StubIcons(shiny_missing=True)
+        service = self.make(StubScraper([monthly_event("Gible")]), today=dt.date(2027, 1, 3))
+        service.refresh_theme()
+        theme, gen = service.theme_for(1), service._generator()
+        assets = service._assets_for(UICONS, theme, gen.generate(theme, 1, 1, "salt"), gen, False)
+        first, second = assets.colours
+        self.assertNotEqual(first, second)
+        self.assertTrue(all(b < a for a, b in zip(first, second)))  # darker second tint
+        self.assertEqual(len(assets.left), 1)
+        self.assertEqual(len(assets.right), 1)
+
+    def test_a_real_shiny_keeps_the_shiny_colour(self):
+        service = self.make(StubScraper([monthly_event("Gible")]), today=dt.date(2027, 1, 3))
+        service.refresh_theme()
+        theme, gen = service.theme_for(1), service._generator()
+        assets = service._assets_for(UICONS, theme, gen.generate(theme, 1, 1, "salt"), gen, False)
+        self.assertGreater(assets.colours[0][0], assets.colours[1][0])  # gold shiny stub vs blue normal stub
 
 
 class JobTests(ServiceCase):

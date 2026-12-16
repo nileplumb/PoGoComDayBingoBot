@@ -22,7 +22,9 @@ from .colours import DEFAULT_COLOURS, dominant_colour, shade  # noqa: F401
 ASSETS = Path(__file__).parent / "assets"
 W = 514
 HEADER_H = 144
-ROUNDUP_STRIP_H = 118  # logo + sprite clusters, under the big header image on the year-end card
+ROUNDUP_STRIP_H = 142  # day pills, logo and sprite clusters, under the big header image on the year-end card
+PILL_H = 22
+CHIP_H = 34  # an attack chip under a header sprite (multi-Pokémon cards)
 GRID_X = [14, 177, 339, 500]
 GRID_Y = [144, 254, 365, 476]
 PAD = 6  # bottom padding, matching the side margins
@@ -144,7 +146,7 @@ def cluster_layout(count: int, box: tuple[int, int, int, int]) -> list[tuple[flo
         return []
     if count == 1:
         return [((x0 + x1) / 2, (y0 + y1) / 2, float(min(width, height)))]
-    rows = 1 if count <= 2 else 2 if count <= 6 else 3
+    rows = 1 if count <= 3 else 2 if count <= 8 else 3
     counts = [count // rows + (1 if r < count % rows else 0) for r in range(rows)]
     widest = max(counts)
     size = min(width / widest * 1.3, height / rows * 1.3 if rows > 1 else height, 118.0)
@@ -222,6 +224,23 @@ class PillowImageGenerator:
         cover = cover.crop((left, top, left + width, top + height)).filter(ImageFilter.GaussianBlur(7))
         return Image.blend(cover, Image.new("RGB", cover.size, (8, 12, 18)), 0.45).convert("RGBA")
 
+    @staticmethod
+    def _attack_chip(canvas: Image.Image, attack, x0: int, y0: int, x1: int, y1: int) -> None:
+        """[evolved Pokémon] [white box: type icon + attack name], drawn inside the rectangle."""
+        height = y1 - y0
+        if attack.evolution is not None:
+            put_centered(canvas, fit(attack.evolution, height, height), x0 + height / 2, (y0 + y1) / 2)
+        draw = ImageDraw.Draw(canvas)
+        left = x0 + height + 2
+        draw.rounded_rectangle((left, y0 + 3, x1, y1 - 3), radius=6, fill=(250, 250, 250, 235))
+        x = left + 5
+        if attack.move_icon is not None:
+            icon = fit(attack.move_icon, 22, 16)
+            put_centered(canvas, icon, x + 11, (y0 + y1) / 2)
+            x += 25
+        font = fit_font(draw, [attack.move_name], x1 - 4 - x, start=14)
+        draw.text((x, (y0 + y1) / 2 + 1), attack.move_name, font=font, fill=(40, 62, 74), anchor="lm")
+
     def _header(self, canvas: Image.Image, assets: RenderAssets, logo_y: int = 3, boxes=HEADER_BOXES,
                 pill_y: int = 4, logo_scale: float = 1.0) -> None:
         if assets.hero is not None:
@@ -231,19 +250,30 @@ class PillowImageGenerator:
         if logo_scale != 1.0:
             logo = logo.resize((int(logo.width * logo_scale), int(logo.height * logo_scale)), Image.LANCZOS)
         put(canvas, logo, ((W - logo.width) // 2, logo_y))
-        for sprites, box, mirrored in ((assets.left, boxes[0], False), (assets.right, boxes[1], self.mirror_right)):
-            for sprite, (x, y, size) in zip(sprites, cluster_layout(len(sprites), box)):
+        labelled = bool(assets.day_labels and assets.left and assets.right)
+        sides = (assets.left, assets.right)
+        for side, (sprites, box, mirrored) in enumerate(zip(sides, boxes, (False, self.mirror_right))):
+            x0, y0, x1, y1 = box
+            if labelled:
+                y0 = max(y0, pill_y + PILL_H + 2)  # the sprites start below the Day pill, never under it
+            owners = [a for a in assets.attacks if (a.owner >= len(assets.left)) == bool(side)] if assets.attacks else []
+            owners = owners[:2]
+            chip_h = CHIP_H if owners else 0
+            for i, attack in enumerate(owners):  # featured evolution attacks under the sprite(s) of that side
+                top = y1 - chip_h * (len(owners) - i)
+                self._attack_chip(canvas, attack, x0, top, x1, top + chip_h)
+            for sprite, (x, y, size) in zip(sprites, cluster_layout(len(sprites), (x0, y0, x1, y1 - chip_h * len(owners)))):
                 layer = fit(ImageOps.mirror(sprite) if mirrored else sprite, int(size), int(size))
                 put_centered(canvas, layer, x, y)
-        if assets.day_labels and assets.left and assets.right:
+        if labelled:
             draw = ImageDraw.Draw(canvas)
             for label, colour, x in zip(assets.day_labels, PILL_COLOURS, (6, W - 6 - 62)):
-                draw.rounded_rectangle((x, pill_y, x + 62, pill_y + 22), radius=11, fill=colour)
-                draw.text((x + 31, pill_y + 11), label, font=lato(15), fill="white", anchor="mm")
+                draw.rounded_rectangle((x, pill_y, x + 62, pill_y + PILL_H), radius=11, fill=colour)
+                draw.text((x + 31, pill_y + PILL_H // 2), label, font=lato(15), fill="white", anchor="mm")
 
     def _hero_header(self, canvas: Image.Image, assets: RenderAssets) -> None:
-        """Logo on the left, the post's own artwork (phone + Pokémon) in the middle, flanked by the normal
-        and shiny sprites; the evolution and its charge move sit on the right."""
+        """Logo on the left, the post's own artwork (phone + Pokémon) in the middle, flanked by the normal and shiny
+        sprites; the featured evolution(s) and their attacks sit on the right."""
         logo = _asset("logo.png")
         logo = logo.resize((int(logo.width * 0.78), int(logo.height * 0.78)), Image.LANCZOS)
         put(canvas, logo, (2, 14))
@@ -251,18 +281,36 @@ class PillowImageGenerator:
             for sprite in sprites[:1]:
                 layer = fit(ImageOps.mirror(sprite) if mirrored else sprite, 78, 104)
                 put_centered(canvas, layer, cx, 80)
-        if assets.evolution is not None:
-            put_centered(canvas, fit(assets.evolution, 118, 118), 448, 62)
-        if assets.move_name:
+        attacks = assets.attacks[:2]
+        if len(attacks) == 1:
+            attack = attacks[0]
+            if attack.evolution is not None:
+                put_centered(canvas, fit(attack.evolution, 118, 118), 448, 62)
             draw = ImageDraw.Draw(canvas)
             draw.rounded_rectangle((392, 112, 508, 135), radius=6, fill=(250, 250, 250, 235))
             x = 398
-            if assets.move_icon is not None:
-                icon = fit(assets.move_icon, 24, 18)
-                put_centered(canvas, icon, x + 12, 123)
+            if attack.move_icon is not None:
+                put_centered(canvas, fit(attack.move_icon, 24, 18), x + 12, 123)
                 x += 28
-            font = fit_font(draw, [assets.move_name], 508 - 6 - x, start=15)
-            draw.text((x, 124), assets.move_name, font=font, fill=(40, 62, 74), anchor="lm")
+            font = fit_font(draw, [attack.move_name], 508 - 6 - x, start=15)
+            draw.text((x, 124), attack.move_name, font=font, fill=(40, 62, 74), anchor="lm")
+        else:  # two attacks (e.g. a fast and a charged one): two stacked rows, sprite above its attack box
+            for row, attack in enumerate(attacks):
+                top = 4 + row * 68
+                if attack.evolution is not None:
+                    put_centered(canvas, fit(attack.evolution, 80, 40), 448, top + 20)
+                self._attack_chip_box(canvas, attack, 386, top + 42, 510, top + 64)
+
+    @staticmethod
+    def _attack_chip_box(canvas: Image.Image, attack, x0: int, y0: int, x1: int, y1: int) -> None:
+        draw = ImageDraw.Draw(canvas)
+        draw.rounded_rectangle((x0, y0, x1, y1), radius=6, fill=(250, 250, 250, 235))
+        x = x0 + 5
+        if attack.move_icon is not None:
+            put_centered(canvas, fit(attack.move_icon, 22, 16), x + 11, (y0 + y1) / 2)
+            x += 25
+        font = fit_font(draw, [attack.move_name], x1 - 4 - x, start=14)
+        draw.text((x, (y0 + y1) / 2 + 1), attack.move_name, font=font, fill=(40, 62, 74), anchor="lm")
 
     @staticmethod
     def _cell(canvas: Image.Image, box, colour: RGB) -> None:
@@ -347,11 +395,14 @@ class PillowImageGenerator:
                 left = x0 + LABEL_W + cell_w * n
                 draw.rectangle((left, y0, left + cell_w, y1 - 1), fill=shade(colours[n], 0.62 if row % 2 else 0.5))
                 text(draw, (left + cell_w - 3, (y0 + y1) / 2 + 1), str(tables[n][level]), value_font, anchor="rm", weight=0)
-        if dual:  # type icon above each Pokémon's column
-            cell_w = (COL_W - LABEL_W) // 2
-            for n, icon in enumerate(assets.type_icons[:2]):
-                if icon is not None:
-                    put_centered(canvas, fit(icon, 40, 26), COL_X0[0] + LABEL_W + cell_w * (n + 0.5), 556)
+        # each featured form's own type icon(s) above its value column: one icon, or two for a dual-type Pokémon
+        cell_w = (COL_W - LABEL_W) // 2
+        for n, icons in enumerate(assets.type_icons[: (2 if dual else 1)]):
+            centre = COL_X0[0] + LABEL_W + (cell_w * (n + 0.5) if dual else (COL_W - LABEL_W) / 2)
+            width = 20 if (dual and len(icons) > 1) else (26 if len(icons) > 1 else 36)
+            for k, icon in enumerate(icons[:2]):
+                offset = (k - (len(icons[:2]) - 1) / 2) * (width + 2)
+                put_centered(canvas, fit(icon, width, 22), centre + offset, 556)
 
         # bonus block: icons + text, centred on the Lvl 35 text and sized to fit
         lines = ["Mega Evolve", "Same Typing", "Get Bonus Candy"]
@@ -404,6 +455,10 @@ class PillowImageGenerator:
             if cell.label:
                 font = fit_font(draw, [cell.label], cell_w - 6, start=17)
                 text(draw, (cx, y0 - label_h // 2), cell.label, font, weight=0)
+            if cell.placeholder:  # an unused roundup square: sparkles (as in the free square), no Pokémon, no CP
+                for dx, dy, r in ((-30, -14, 22), (14, 6, 30), (-10, 32, 15), (38, -34, 13), (-44, 24, 11)):
+                    sparkle(draw, cx + dx, cy + dy, r)
+                continue
             first, extras = cell.lines[0], cell.lines[1:]
             text(draw, (cx, cy - (14 if extras else 0)), first, line_font)
             for extra in extras:

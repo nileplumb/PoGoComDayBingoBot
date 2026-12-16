@@ -20,17 +20,18 @@ import yaml
 from PIL import Image
 
 from .cards import Card, CardError, CardGenerator
-from .imaging.base import ImageGenerator, RenderAssets
-from .imaging.colours import DEFAULT_COLOURS, dominant_colour
+from .imaging.base import AttackAsset, ImageGenerator, RenderAssets
+from .imaging.colours import DEFAULT_COLOURS, dominant_colour, shade
 from .imaging.icons import IconProvider, normalise_uicons_base, type_icon
-from .models import PokemonRef, Theme
-from .scraping.base import ScrapedEvent, Scraper
+from .models import FeaturedAttack, PokemonRef, Theme
+from .scraping.base import ScrapedAttack, ScrapedEvent, Scraper
 from .scraping.names import NameResolver
 from .scraping.http import HttpError, NotFoundError
 from .entries import PENDING_GROUP, REVIEW, VERIFIED, EntryBook, Placement, format_results, medal_for_rank, format_time
 from .retention import Retention, purge_date
 from .staff import StaffRegistry
 from .stats.gamemaster import StatsProvider
+from .stats.models import type_icon_id
 from .verify.judge import PendingSquare, SquareSpec, Verdict, judge_group, judge_pokemon, squares_from_card
 from .verify.screens import ScreenReader
 from .store import JsonStore
@@ -38,7 +39,7 @@ from .store import JsonStore
 log = logging.getLogger(__name__)
 
 
-MAX_HEADER_SPRITES = 9
+MAX_HEADER_SPRITES = 10
 
 
 class ServiceError(Exception):
@@ -112,6 +113,12 @@ class PurgeResult:
 
 
 @dataclass
+class UiconsResult:
+    base: str
+    summary: str
+
+
+@dataclass
 class RenderedCard:
     png: bytes
     card: Card
@@ -145,7 +152,6 @@ class BingoService:
         default_uicons_url: str | None,
         seed_salt: str,
         messages: dict | None = None,
-        form_ids: dict[str, int] | None = None,
         today=dt.date.today,
         ocr=None,
         community: dict | None = None,
@@ -159,7 +165,6 @@ class BingoService:
         self.default_uicons_url = default_uicons_url
         self.seed_salt = seed_salt
         self.messages = messages or {}
-        self.form_ids = form_ids or {}
         self._today = today
         community = community or {}
         self.entries = EntryBook(store)
@@ -172,7 +177,7 @@ class BingoService:
         return CardGenerator(self.stats.get(), self.rules)
 
     def _resolver(self) -> NameResolver:
-        return NameResolver(self.stats.get(), self.form_ids)
+        return NameResolver(self.stats.get())
 
     def uicons_for(self, guild_id: int) -> str:
         url = self.store.get("guilds", str(guild_id), "uicons_url") or self.default_uicons_url
@@ -198,22 +203,80 @@ class BingoService:
             return min(dated, key=lambda e: (e.year, e.month))
         return events[0]
 
+    def _unique_pokemon(self, scraped, resolver) -> list[PokemonRef]:
+        """One entry per distinct Pokémon *form* (Vulpix and Alolan Vulpix stay separate). Duplicates in the article, or the
+        same Pokémon reached by two names, collapse into one."""
+        refs: dict[object, PokemonRef] = {}
+        for item in scraped:
+            ref = resolver.resolve(item.name, item.bonus)
+            ref_key = ref.key or f"?{ref.name.lower()}"
+            if ref_key in refs:
+                refs[ref_key].bonus = refs[ref_key].bonus and ref.bonus  # listed as a main Pokémon anywhere -> main
+                log.info("duplicate event Pokémon ignored", extra={"pokemon": ref.name})
+                continue
+            refs[ref_key] = ref
+        unresolved = [r.name for r in refs.values() if not r.resolved]
+        if unresolved:
+            log.error("event Pokémon not found in the masterfile (they cannot get a card square)", extra={"names": unresolved})
+        return list(refs.values())
+
+    def _resolve_attacks(self, scraped: list[ScrapedAttack], featured: list[PokemonRef], resolver) -> list[FeaturedAttack]:
+        """Link each 'Evolve X to get a Y that knows the ... Attack Z' to the featured Pokémon whose evolution line contains Y,
+        and take Z's type from its move definition in the masterfile (never from the Pokémon's own typing)."""
+        stats = self.stats.get()
+        out: list[FeaturedAttack] = []
+        for a in scraped:
+            evolved = resolver.resolve(a.to_name)
+            if not evolved.resolved:
+                log.error("featured attack: evolved Pokémon not found", extra={"pokemon": a.to_name, "move": a.move})
+                continue
+            owners = [f for f in featured if f.resolved and f.key != evolved.key and stats.evolves_into(f.key, evolved.key)]
+            if not owners and a.parent_name:
+                parent = resolver.resolve(a.parent_name)
+                owners = [f for f in featured if f.key == parent.key] or ([parent] if parent.resolved else [])
+            if not owners:
+                via = resolver.resolve(a.from_name)
+                owners = [f for f in featured if f.resolved and via.resolved and (f.key == via.key or stats.evolves_into(f.key, via.key))]
+            if not owners:
+                log.warning("featured attack does not belong to any featured Pokémon", extra={"evolution": a.to_name, "move": a.move})
+                continue
+            info = stats.move_named(a.move)
+            availability = None
+            if info is None:
+                log.error("featured attack not found in the masterfile (no type icon)", extra={"move": a.move})
+            else:
+                if info.fast != (a.category == "fast"):
+                    log.warning("article and masterfile disagree about fast/charged", extra={"move": a.move, "article": a.category})
+                availability = stats.species[evolved.key].knows_move(info.id)
+                if availability is None:
+                    log.warning("masterfile does not list this attack for that Pokémon", extra={"move": a.move, "pokemon": a.to_name})
+            attack = FeaturedAttack(
+                pokemon=owners[0], evolution=evolved, move=a.move, category=a.category,
+                move_id=info.id if info else None, move_type_id=info.type_id if info else None,
+                availability=availability, via=a.from_name,
+            )
+            if not any(x.pokemon.key == attack.pokemon.key and x.evolution.key == attack.evolution.key and x.move == attack.move for x in out):
+                out.append(attack)
+        return out
+
     def _theme_from_event(self, event: ScrapedEvent) -> Theme:
         resolver = self._resolver()
-        pokemon = [resolver.resolve(p.name, p.bonus) for p in event.pokemon]
+        pokemon = self._unique_pokemon(event.pokemon, resolver)
         # Weekday names on the news page become "Day 1" / "Day 2" in order of first appearance.
         days: list[str] = []
-        for scraped, ref in zip(event.pokemon, pokemon):
-            if scraped.day:
-                if scraped.day not in days:
-                    days.append(scraped.day)
-                ref.day = f"Day {days.index(scraped.day) + 1}"
+        day_of = {p.name.lower(): p.day for p in event.pokemon}
+        for ref in pokemon:
+            weekday = day_of.get(ref.name.lower())
+            if weekday:
+                if weekday not in days:
+                    days.append(weekday)
+                ref.day = f"Day {days.index(weekday) + 1}"
         if event.kind == "year_end":
             key = f"year-end-{event.year or self._today().year}"
         else:
-            first = pokemon[0].name if pokemon else "event"
+            first = next((p for p in pokemon if not p.bonus), pokemon[0] if pokemon else None)
             stamp = f"{event.year}-{event.month:02d}" if event.year and event.month else self._today().strftime("%Y-%m")
-            key = f"{stamp}-{_slug(first)}"
+            key = f"{stamp}-{_slug(first.name if first else 'event')}"
         return Theme(
             kind=event.kind,
             title=event.title or key,
@@ -223,6 +286,7 @@ class BingoService:
             updated_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             hero_url=event.hero_url,
             event_dates=[d.isoformat() for d in event.dates],
+            attacks=self._resolve_attacks(event.attacks, pokemon, resolver),
         )
 
     def refresh_theme(self) -> RefreshResult:
@@ -263,12 +327,22 @@ class BingoService:
         missing = [r.name for r in refs if not r.resolved]
         if missing:
             raise ServiceError(f"I don't have stats for: {', '.join(missing)}. Check the spelling, or refresh stats.")
-        evo = None
+        attacks: list[FeaturedAttack] = []
+        if move and not evolution:
+            raise ServiceError("To show a featured attack, give the evolved Pokémon too (the 'evolution' option).")
         if evolution:
             evo = resolver.resolve(evolution)
-            if evo.dex is None:
+            if not evo.resolved:
                 raise ServiceError(f"I don't recognise the evolution '{evolution}'.")
-        if move_type and type_icon(move_type) is None:
+            if move:
+                info = self.stats.get().move_named(move)
+                type_id = info.type_id if info else type_icon_id(move_type)  # the move's own definition wins
+                if type_id is None:
+                    raise ServiceError(f"I don't know the attack '{move}'. Give its type with the 'move_type' option.")
+                availability = self.stats.get().species[evo.key].knows_move(info.id) if info else None
+                attacks.append(FeaturedAttack(refs[0], evo, info.name if info else move, "fast" if info and info.fast else "charged",
+                                              info.id if info else None, type_id, availability, None))
+        if move_type and type_icon_id(move_type) is None:
             raise ServiceError(f"'{move_type}' is not a Pokémon type.")
         if hero_url and not hero_url.startswith("https://"):
             raise ServiceError("The header image URL must start with https://")
@@ -281,9 +355,7 @@ class BingoService:
             updated_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             manual=True,
             hero_url=hero_url,
-            evolution=evo,
-            move=move,
-            move_type=move_type,
+            attacks=attacks,
         )
         self.store.set("guilds", str(guild_id), "theme", theme.to_dict())
         return theme
@@ -292,16 +364,20 @@ class BingoService:
         self.store.delete("guilds", str(guild_id), "theme")
 
     # ---- settings ---------------------------------------------------------
-    def set_uicons(self, guild_id: int, url: str) -> str:
+    def set_uicons(self, guild_id: int, url: str) -> UiconsResult:
+        """Point a server at a UICONS repo: its root or the link to its index.json. Checks it and says what it found."""
         try:
             base = normalise_uicons_base(url)
         except ValueError as error:
             raise ServiceError(str(error)) from error
-        probe = PokemonRef(name="Pikachu", key="PIKACHU", dex=25)
-        if self.icons.get(base, probe) is None:
-            raise ServiceError(f"Couldn't find `pokemon/25.png` under {base}. Is it a UICONS repository?")
+        report = self.icons.inspect(base)
+        if not report.usable:
+            raise ServiceError(
+                f"I couldn't find an index.json or pokemon/25.png at {base}. Is it a UICONS repository? "
+                "Paste the link to its root folder or to its index.json."
+            )
         self.store.set("guilds", str(guild_id), "uicons_url", base)
-        return base
+        return UiconsResult(base, report.summary())
 
     def refresh_stats(self) -> bool:
         return self.stats.refresh()
@@ -363,19 +439,31 @@ class BingoService:
         return JoinResult(theme, newly)
 
     # ---- asset assembly -----------------------------------------------------------------------
+    def _attack_assets(self, base: str, theme: Theme, keys: list[str]) -> list[AttackAsset]:
+        """The theme's featured attacks that belong to the Pokémon on this card, ready to draw."""
+        out = []
+        for attack in theme.attacks:
+            if attack.pokemon.key in keys:
+                out.append(AttackAsset(
+                    self._icon(base, attack.evolution), attack.move,
+                    self.icons.type_icon(base, attack.move_type_id) if attack.move_type_id else None,
+                    owner=keys.index(attack.pokemon.key), category=attack.category,
+                ))
+        return out
+
     def _assets_for(self, base: str, theme: Theme, card: Card, generator: CardGenerator, extended: bool) -> RenderAssets:
         refs = {p.key: p for p in theme.pokemon if p.key}
         assets = RenderAssets()
         if card.layout == "year_end":
             cache: dict[str, object] = {}
             for index, cell in enumerate(card.cells):
-                if cell.key not in cache:
+                if cell.key and cell.key not in cache:
                     cache[cell.key] = self._icon(base, refs.get(cell.key))
-                if cache[cell.key] is not None:
+                if cell.key and cache.get(cell.key) is not None:
                     assets.cell_sprites[index] = cache[cell.key]
             self._year_end_header(base, theme, assets)
             if theme.hero_url:
-                assets.hero = self.icons.fetch_image(theme.hero_url)  # blurred backdrop on the roundup card
+                assets.hero = self.icons.fetch_image(theme.hero_url)  # shown whole and sharp at the top of the roundup card
             return assets
 
         featured = [refs[k] for k in card.keys]
@@ -386,30 +474,31 @@ class BingoService:
                 assets.left, assets.right, assets.centre = [normals[0]], [shiny], [normals[0]]
             # Shiny colour on the even squares, normal colour on the odd ones (grey/orange on Geodude).
             if normals[0] is not None and shiny is not None:
-                assets.colours = [dominant_colour(shiny), dominant_colour(normals[0])]
+                normal_colour = dominant_colour(normals[0])
+                if shiny.info.get("uicons_exact", True):
+                    assets.colours = [dominant_colour(shiny), normal_colour]
+                else:  # the repo has no shiny for this Pokémon: its standard icon is shown, with a darker second tint
+                    assets.colours = [normal_colour, shade(normal_colour, 0.6)]
             if theme.hero_url:
                 assets.hero = self.icons.fetch_image(theme.hero_url)
-            if assets.hero is not None:
-                if theme.evolution is not None:
-                    assets.evolution = self._icon(base, theme.evolution)
-                if theme.move:
-                    assets.move_name, assets.move_icon = theme.move, self.icons.type_icon(base, theme.move_type)
         else:  # a form and its original, or any multi-Pokémon day: each side shows its own Pokémon
             sprites = [n for n in normals if n is not None]
             half = (len(sprites) + 1) // 2
             assets.left, assets.right, assets.centre = sprites[:half], sprites[half:], sprites
             assets.colours = [dominant_colour(n) if n is not None else c for n, c in zip(normals, DEFAULT_COLOURS)]
+        assets.attacks = self._attack_assets(base, theme, card.keys)
         if extended:
             assets.cp_tables = [generator.cp_table(k) for k in card.keys]
-            if len(card.keys) >= 2:
-                species = self.stats.get().species
-                assets.type_icons = [
-                    self.icons.type_icon(base, species[k].types[0]) if species[k].types else None for k in card.keys[:2]
-                ]
+            species = self.stats.get().species
+            # each form's own typing: one icon, or two for a dual-type Pokémon
+            assets.type_icons = [
+                [i for i in (self.icons.type_icon(base, t) for t in species[k].types) if i is not None] for k in card.keys
+            ]
         return assets
 
     def _year_end_header(self, base: str, theme: Theme, assets: RenderAssets) -> None:
-        """The whole line-up in the header: Day 1 on the left, Day 2 on the right (or halves if no days)."""
+        """The whole line-up in the header: Day 1 on the left, Day 2 on the right (or halves if no days).
+        Every distinct Pokémon form appears once, and none is silently dropped."""
         pool = [p for p in theme.pokemon if p.resolved]
         days = sorted({p.day for p in pool if p.day})
         if len(days) >= 2:
@@ -418,9 +507,15 @@ class BingoService:
         else:
             half = (len(pool) + 1) // 2
             groups = [pool[:half], pool[half:]]
-        pick = lambda group: [i for i in (self._icon(base, p) for p in group[:MAX_HEADER_SPRITES]) if i is not None]  # noqa: E731
-        assets.left, assets.right = pick(groups[0]), pick(groups[1])
-
+        for group, side in zip(groups, ("left", "right")):
+            sprites = []
+            for pokemon in group[:MAX_HEADER_SPRITES]:
+                icon = self._icon(base, pokemon)
+                if icon is None:
+                    log.error("no icon for an event Pokémon in the header", extra={"pokemon": pokemon.name})
+                else:
+                    sprites.append(icon)
+            setattr(assets, side, sprites)
 
     # ---- checklist, submissions and reviews -----------------------------------------------------
     def _context(self, guild_id: int, user_id: int):

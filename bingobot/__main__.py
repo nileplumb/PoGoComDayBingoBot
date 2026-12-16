@@ -40,13 +40,10 @@ def build_service(settings: Settings, ocr=None) -> BingoService:
         http,
         Path(__file__).parent / "stats" / "snapshot.json",
         min_species=int(sources.get("stats_min_species", 400)),
+        supplementary_sources=sources.get("supplementary_sources", []),
     )
     scraper_cfg = sources.get("scraper", {})
     scraper = SCRAPERS[scraper_cfg.get("type", "pogo_news")](http, scraper_cfg)
-    try:
-        form_ids = json.loads((cfg / "form_ids.json").read_text())
-    except (OSError, ValueError):
-        form_ids = {}
     return BingoService(
         store=JsonStore(settings.data_dir / "state.json"),
         stats=stats,
@@ -57,7 +54,6 @@ def build_service(settings: Settings, ocr=None) -> BingoService:
         default_uicons_url=settings.default_uicons_url or sources.get("uicons", {}).get("default_url"),
         seed_salt=settings.seed_salt,
         messages=load_yaml(cfg / "messages.yaml"),
-        form_ids=form_ids,
         ocr=ocr,
         community=load_yaml(cfg / "community.yaml"),
     )

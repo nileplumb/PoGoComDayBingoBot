@@ -1,9 +1,9 @@
-"""Check which icons a UICONS repository actually serves, and whether the bot will use it or fall back.
+"""See how a UICONS repository will behave with the bot: what it contains and which fallbacks would apply.
 
-    python tools/check_icons.py                      # the default repo from config/sources.yaml
-    python tools/check_icons.py https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS
+    python tools/check_icons.py                                    # the default repo from config/sources.yaml
+    python tools/check_icons.py https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json
 
-Looks for pokemon/25.png, pokemon/25_s.png and type/1.png ... type/18.png (1 normal, 2 fighting, ... 18 fairy).
+Accepts the repo root or the link to its index.json. Needs network access.
 """
 
 import sys
@@ -12,37 +12,50 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bingobot.imaging.icons import normalise_uicons_base  # noqa: E402
-from bingobot.scraping import HttpClient, HttpError, NotFoundError  # noqa: E402
+from bingobot.imaging.icons import UiconsProvider, normalise_uicons_base  # noqa: E402
+from bingobot.models import PokemonRef  # noqa: E402
+from bingobot.scraping import HttpClient  # noqa: E402
 from bingobot.service import load_yaml  # noqa: E402
 from bingobot.settings import Settings  # noqa: E402
 
-TYPES = ["normal", "fighting", "flying", "poison", "ground", "rock", "bug", "ghost", "steel",
-         "fire", "water", "grass", "electric", "psychic", "ice", "dragon", "dark", "fairy"]
+SAMPLES = [  # (label, dex, form id, shiny)
+    ("Pikachu", 25, None, False),
+    ("Pikachu, shiny", 25, None, True),
+    ("Seedot, shiny", 273, None, True),
+    ("Alolan Sandshrew, shiny (form 52)", 27, 52, True),
+    ("A Pokémon the repo can't have yet (#99999)", 99999, None, False),
+]
 
-base = sys.argv[1] if len(sys.argv) > 1 else load_yaml(Path("config/sources.yaml")).get("uicons", {}).get("default_url")
-if not base:
-    sys.exit("No UICONS URL given and none in config/sources.yaml")
-base = normalise_uicons_base(base)
-settings = Settings.from_env(require_token=False)
-print(f"Checking {base}\n")
-missing_types = 0
-with tempfile.TemporaryDirectory() as tmp:
-    http = HttpClient(settings.user_agent, Path(tmp), min_interval_s=0.2, ttl_s=0)
-    checks = [("pokemon/25.png", "Pikachu"), ("pokemon/25_s.png", "shiny Pikachu")]
-    checks += [(f"type/{i}.png", f"type {i} ({name})") for i, name in enumerate(TYPES, start=1)]
-    for path, label in checks:
-        try:
-            body = http.get_bytes(f"{base}/{path}", cache=False, respect_robots=False, max_bytes=2 * 1024 * 1024)
-            print(f"  ok       {path:<18} {label} ({len(body.data) // 1024} KB)")
-        except NotFoundError:
-            print(f"  MISSING  {path:<18} {label}")
-            missing_types += path.startswith("type/")
-        except HttpError as error:
-            print(f"  ERROR    {path:<18} {label}: {error}")
-            missing_types += path.startswith("type/")
-print()
-if missing_types == 0:
-    print("All 18 type icons come from this repo.")
-else:
-    print(f"{missing_types} type icon(s) are not available here; the bot will use its bundled icons for those (and log a warning).")
+
+def run(base_arg: str | None, http_factory=HttpClient, out=print) -> int:
+    base = base_arg or load_yaml(Path("config/sources.yaml")).get("uicons", {}).get("default_url")
+    if not base:
+        out("No UICONS URL given and none in config/sources.yaml")
+        return 2
+    base = normalise_uicons_base(base)
+    settings = Settings.from_env(require_token=False)
+    out(f"Repository: {base}\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        provider = UiconsProvider(http_factory(settings.user_agent, Path(tmp), min_interval_s=0.2, ttl_s=0))
+        report = provider.inspect(base)
+        out(report.summary() + "\n")
+        if not report.usable:
+            out("This doesn't look like a UICONS repository (no index.json and no pokemon/25.png).")
+            return 1
+        out("How some Pokémon would resolve:")
+        for label, dex, form, shiny in SAMPLES:
+            icon = provider.get(base, PokemonRef(label, "X", dex, form_id=form), shiny)
+            if icon is None:
+                out(f"  {label:<44} NOTHING (not even 0.png)")
+                continue
+            note = "exact" if icon.info["uicons_exact"] else ("substitute doll" if icon.info["uicons_substitute"] else "fell back")
+            out(f"  {label:<44} {icon.info['uicons_file']:<16} {note}")
+        out("\nType icons:")
+        index = provider.index(base)
+        present = [i for i in range(1, 19) if index is None or index.has("type", f"{i}.png")]
+        out(f"  {len(present)}/18 in the repo" + ("" if len(present) == 18 else "; the rest use the bot's bundled icons"))
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1] if len(sys.argv) > 1 else None))
