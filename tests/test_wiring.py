@@ -11,6 +11,7 @@ from helpers import ROOT
 from stubs import StubIcons
 
 from bingobot.__main__ import build_service
+from bingobot.config_files import ensure_user_configs
 from bingobot.service import NotJoinedError, load_yaml
 from bingobot.settings import Settings
 
@@ -18,8 +19,10 @@ from bingobot.settings import Settings
 class WiringTests(unittest.TestCase):
     def test_real_config_builds_and_renders(self):
         with tempfile.TemporaryDirectory() as tmp:
+            config_dir = Path(tmp) / "config"
+            ensure_user_configs(config_dir)  # first run: the live files are created from the shipped examples
             settings = Settings(
-                discord_token="x", data_dir=Path(tmp), config_dir=ROOT / "config", user_agent="Test/1",
+                discord_token="x", data_dir=Path(tmp), config_dir=config_dir, user_agent="Test/1",
                 seed_salt="s", default_uicons_url=None, log_level="INFO", log_json=False,
                 log_file=None, log_max_mb=5, log_backups=5,
             )
@@ -37,13 +40,13 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(service.render_card(1, 123).card.layout, "year_end")
 
     def test_config_files_are_valid(self):
-        jobs = load_yaml(ROOT / "config/jobs.yaml")["jobs"]
+        jobs = load_yaml(ROOT / "config/jobs.example.yaml")["jobs"]
         self.assertEqual({j["kind"] for j in jobs}, {"refresh_stats", "refresh_theme", "cleanup"})
-        sources = load_yaml(ROOT / "config/sources.yaml")
+        sources = load_yaml(ROOT / "config/sources.example.yaml")
         self.assertTrue(all(s["url"].startswith("https://") for s in sources["stats_sources"]))
-        community = load_yaml(ROOT / "config/community.yaml")
+        community = load_yaml(ROOT / "config/community.example.yaml")
         self.assertEqual((community["staff_role_ids"], community["staff_user_ids"], community["retention_days"]), ([], [], 7))
-        rules = load_yaml(ROOT / "config/squares.yaml")
+        rules = load_yaml(ROOT / "config/squares.example.yaml")
         self.assertEqual(len(rules["monthly"]["cells"]), 9)
         self.assertEqual(rules["year_end"]["columns"] * rules["year_end"]["rows"], 12)
         self.assertEqual(rules["min_level"], 6)

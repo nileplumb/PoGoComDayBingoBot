@@ -5,6 +5,7 @@ import logging
 import os
 
 from .imaging import IMAGE_GENERATORS, UiconsProvider
+from .config_files import ensure_user_configs
 from .logging_setup import configure
 from .verify.ocr import TesseractOcr, sweep_temp, tesseract_available
 from .scraping import HttpClient
@@ -74,6 +75,7 @@ def main() -> None:
     ocr = TesseractOcr() if tesseract_available() else None
     if ocr is None:
         log.warning("Tesseract not found: cards work, but /bingo submit is disabled (see README: Verification)")
+    ensure_user_configs(settings.config_dir)
     service = build_service(settings, ocr)
     jobs = load_yaml(settings.config_dir / "jobs.yaml").get("jobs", [])
     log.info("starting", extra={"jobs": len(jobs), "screenshot_checking": ocr is not None})

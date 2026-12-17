@@ -15,7 +15,7 @@ from bingobot.imaging import pillow_renderer as pr
 from bingobot.models import PokemonRef, Theme
 
 STATS = bundled_stats()
-GEN = CardGenerator(STATS, yaml.safe_load((ROOT / "config/squares.yaml").read_text()))
+GEN = CardGenerator(STATS, yaml.safe_load((ROOT / "config/squares.example.yaml").read_text()))
 RENDER = PillowImageGenerator()
 HERO = load_hero()
 

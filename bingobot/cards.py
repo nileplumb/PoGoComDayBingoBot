@@ -256,7 +256,7 @@ class CardGenerator:
         if not usable:
             raise CardError(
                 "None of this event's Pokémon have known stats yet. "
-                "The stats source may be out of date; an admin can run /bingo stats-refresh."
+                "The stats source may be out of date; an admin can run /bingoadmin stats-refresh."
             )
         if theme.kind == "year_end":
             pool = [(p.key, p.name) for p in usable]

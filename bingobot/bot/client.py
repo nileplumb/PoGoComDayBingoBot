@@ -75,9 +75,11 @@ class BingoBot(discord.Client):
     def __init__(self, service: BingoService, jobs: list[dict], temp_dir: Path | None = None) -> None:
         super().__init__(intents=discord.Intents(guilds=True))  # slash commands need no privileged intents
         self.service = service
+        self.announce_channel_id = next(
+            (int(j["announce_channel_id"]) for j in jobs if j.get("kind") == "refresh_theme" and j.get("announce_channel_id")), None)
         self.tree = app_commands.CommandTree(self)
         self.runner = JobRunner(service, jobs, announce=self.announce, delete_message=self.delete_tracked_message, temp_dir=temp_dir)
-        register(self.tree, service)
+        register(self.tree, service, self)
         self.tree.error(self.on_command_error)
 
     async def setup_hook(self) -> None:
@@ -105,12 +107,20 @@ class BingoBot(discord.Client):
             return False
 
     async def announce(self, channel_id: int, theme) -> None:
+        """Announce a new theme with a sample card. If the card cannot be drawn the text is still posted."""
         await self.wait_until_ready()
         channel = self.get_channel(channel_id)
         if not isinstance(channel, discord.abc.Messageable) or not hasattr(channel, "guild"):
             log.warning("announce channel not found", extra={"channel_id": channel_id})
             return
-        await channel.send(f"New bingo theme: **{theme.title}**. Join with `/bingo join` to get your own card.")
+        text = f"New bingo theme: **{theme.title}**. Join with `/bingo join` to get your own card. Here is a sample card:"
+        try:
+            png = await asyncio.to_thread(self.service.render_sample, channel.guild.id, theme)
+        except Exception:  # noqa: BLE001 - a missing sample must not lose the announcement
+            log.exception("sample card for the announcement failed", extra={"channel_id": channel_id})
+            await channel.send(text.replace(" Here is a sample card:", ""))
+            return
+        await channel.send(text, file=discord.File(io.BytesIO(png), filename="sample-bingo-card.png"))
 
     async def on_command_error(self, interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
         original = getattr(error, "original", error)
@@ -127,11 +137,17 @@ class BingoBot(discord.Client):
             await interaction.response.send_message(message, ephemeral=True)
 
 
-def register(tree: app_commands.CommandTree, service: BingoService) -> None:
+def register(tree: app_commands.CommandTree, service: BingoService, bot=None) -> None:
     bingo = app_commands.Group(name="bingo", description="Community Day bingo", guild_only=True)
-    theme = app_commands.Group(name="theme", description="Manage the bingo theme", parent=bingo)
+    theme = app_commands.Group(name="theme", description="Show the bingo theme", parent=bingo)
     submit = app_commands.Group(name="submit", description="Send screenshots to verify your card", parent=bingo)
     staff = app_commands.Group(name="staff", description="Who can approve unsure screenshots", parent=bingo)
+    # Admin commands live in their own top-level group, which Discord hides from anyone without Manage Server
+    # (Discord only lets permissions be set on a top-level command, so this cannot be done inside /bingo).
+    bingoadmin = app_commands.Group(name="bingoadmin", description="Bingo administration", guild_only=True,
+                                    default_permissions=discord.Permissions(manage_guild=True))
+    admin_theme = app_commands.Group(name="theme", description="Manage the bingo theme", parent=bingoadmin)
+    admin_staff = app_commands.Group(name="staff", description="Choose who can approve unsure screenshots", parent=bingoadmin)
     admin = app_commands.checks.has_permissions(manage_guild=True)
 
     async def send_card(interaction: discord.Interaction, member: discord.abc.User, intro: str = "", extended: bool = False) -> None:
@@ -188,7 +204,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         text = service.messages.get("win_guidelines", "Here is {member}'s bingo card:").format(member=interaction.user.mention)
         await send_card(interaction, interaction.user, intro=text + "\n")
 
-    @bingo.command(name="reroll", description="Give a member a new card for this event (admin)")
+    @bingoadmin.command(name="reroll", description="Give a member a new card for this event (admin)")
     @admin
     async def reroll(interaction: discord.Interaction, member: discord.Member) -> None:
         await asyncio.to_thread(service.reroll, interaction.guild_id, member.id)
@@ -232,7 +248,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions.none())
 
     # ---- staff --------------------------------------------------------------------------------
-    @staff.command(name="add", description="Let a role or a person approve unsure screenshots (admin)")
+    @admin_staff.command(name="add", description="Let a role or a person approve unsure screenshots (admin)")
     @app_commands.describe(target="A role or a single person")
     @admin
     async def staff_add(interaction: discord.Interaction, target: Mentionable) -> None:
@@ -243,7 +259,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @staff.command(name="remove", description="Stop a role or person approving screenshots (admin)")
+    @admin_staff.command(name="remove", description="Stop a role or person approving screenshots (admin)")
     @app_commands.describe(target="A role or a single person")
     @admin
     async def staff_remove(interaction: discord.Interaction, target: Mentionable) -> None:
@@ -259,7 +275,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
     async def staff_list(interaction: discord.Interaction) -> None:
         roles, users = await asyncio.to_thread(service.staff_list, interaction.guild_id)
         parts = [f"<@&{r}>" for r in sorted(roles)] + [f"<@{u}>" for u in sorted(users)]
-        text = ("Staff: " + ", ".join(parts)) if parts else "No staff set yet. An admin can use `/bingo staff add`."
+        text = ("Staff: " + ", ".join(parts)) if parts else "No staff set yet. An admin can use `/bingoadmin staff add`."
         await interaction.response.send_message(text + "\n(Members with Manage Server can always approve.)", ephemeral=True,
                                                 allowed_mentions=discord.AllowedMentions.none())
 
@@ -273,7 +289,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         origin = "set by an admin" if current.manual else (current.source_url or "scraped")
         await interaction.response.send_message(f"**{current.title}** ({current.kind}, {origin})\n{names}")
 
-    @theme.command(name="set", description="Override the theme with chosen Pokémon (admin)")
+    @admin_theme.command(name="set", description="Override the theme with chosen Pokémon (admin)")
     @app_commands.describe(
         pokemon="Comma-separated names, e.g. Gible, or Sandshrew, Alolan Sandshrew",
         kind="monthly (3x3) or year_end (3x4 roundup)",
@@ -299,20 +315,22 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         )
         await interaction.response.send_message(f"Theme set: **{new.title}** ({new.kind}). Members join with `/bingo join`.")
 
-    @theme.command(name="clear", description="Remove this server's override and use the scraped theme (admin)")
+    @admin_theme.command(name="clear", description="Remove this server's override and use the scraped theme (admin)")
     @admin
     async def theme_clear(interaction: discord.Interaction) -> None:
         service.clear_manual_theme(interaction.guild_id)
         await interaction.response.send_message("Override cleared; using the scraped theme.")
 
-    @theme.command(name="refresh", description="Scrape the news pages now (admin)")
+    @admin_theme.command(name="refresh", description="Scrape the news pages now (admin)")
     @admin
     async def theme_refresh(interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
         result = await asyncio.to_thread(service.refresh_theme)
         await interaction.followup.send(result.message, ephemeral=True)
+        if result.changed and result.theme and bot is not None:  # a new theme is announced, with a sample card, like the scheduled job does
+            await bot.announce(bot.announce_channel_id or interaction.channel_id, result.theme)
 
-    @bingo.command(name="uicons", description="Set the UICONS repository used for Pokémon images (admin)")
+    @bingoadmin.command(name="uicons", description="Set the UICONS repository used for Pokémon images (admin)")
     @app_commands.describe(url="Link to the UICONS repo root or to its index.json")
     @admin
     async def uicons(interaction: discord.Interaction, url: str) -> None:
@@ -320,7 +338,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         result = await asyncio.to_thread(service.set_uicons, interaction.guild_id, url)
         await interaction.followup.send(f"Icons will now come from {result.base}\n{result.summary}", ephemeral=True)
 
-    @bingo.command(name="typeicons", description="Set the UICONS repository used for type icons, separate from Pokémon images (admin)")
+    @bingoadmin.command(name="typeicons", description="Set the UICONS repository used for type icons, separate from Pokémon images (admin)")
     @app_commands.describe(url="Link to a UICONS repo root or its index.json; leave empty to use the bundled type icons")
     @admin
     async def typeicons(interaction: discord.Interaction, url: str = "") -> None:
@@ -328,7 +346,7 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         result = await asyncio.to_thread(service.set_type_uicons, interaction.guild_id, url)
         await interaction.followup.send(f"Type icons will now come from {result.base}\n{result.summary}", ephemeral=True)
 
-    @bingo.command(name="stats-refresh", description="Re-download Pokémon base stats now (admin)")
+    @bingoadmin.command(name="stats-refresh", description="Re-download Pokémon base stats now (admin)")
     @admin
     async def stats_refresh(interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -338,3 +356,4 @@ def register(tree: app_commands.CommandTree, service: BingoService) -> None:
         )
 
     tree.add_command(bingo)
+    tree.add_command(bingoadmin)

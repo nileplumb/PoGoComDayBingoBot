@@ -1,7 +1,7 @@
-# Text for /bingo win. Placeholders: {member}
+# Text for /bingo win. Placeholders: {member}  (literal curly braces must be doubled: {{ }})
 win_title: "{event} Shoutout!"
 win_guidelines: |
-  :one: Submit **2 photos** (any collage app works) showing your caught Pokémon.
-  :two: A screenshot of the event Pokémon you caught, renamed.
-  :three: A collage for the squares with a size tag (XS/XL/XXS/XXL) or gender clue, showing CP and those details.
+  :one: Submit **screenshots** showing your caught Pokémon.
+  :two: An appraisal screenshot of each event Pokémon you caught today, ideally renamed e.g. bingo1, bingo2.
+  :three: A screenshot showing all of your bingo Pokémon in your inventory from today's catches.
   Here is {member}'s bingo card for reference:

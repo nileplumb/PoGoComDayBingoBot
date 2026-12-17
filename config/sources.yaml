@@ -31,14 +31,14 @@ scraper:
 
 uicons:
   # Default icon repo (a UICONS repository: its root folder, or the link to its index.json).
-  # Admins can change it per server with /bingo uicons. Missing shinies fall back to the standard icon, then to pokemon/0.png.
+  # Admins can change it per server with /bingoadmin uicons. Missing shinies fall back to the standard icon, then to pokemon/0.png.
   # e.g. https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json
   default_url: https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json
 
 type_uicons:
   # Type icons (type/<n>.png, 1 normal ... 18 fairy) have their own source, independent of the Pokémon artwork repo above: changing
-  # one never changes the other. Leave empty to use the bot's bundled type icons. Admins can change it per server with /bingo typeicons.
-  default_url: https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS/index.json
+  # one never changes the other. Leave empty to use the bot's bundled type icons. Admins can change it per server with /bingoadmin typeicons.
+  default_url: https://raw.githubusercontent.com/nileplumb/PkmnShuffleMap/master/UICONS/index.json
 
 http:
   min_interval_s: 2.0     # minimum gap between requests to one host

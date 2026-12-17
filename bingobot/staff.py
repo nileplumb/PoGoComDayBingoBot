@@ -1,6 +1,6 @@
 """Who may approve screenshots the bot is unsure about: roles and/or individual users.
 
-Set in Discord with /bingo staff add (no IDs to hunt for) or by pasting IDs into config/community.yaml. Members with the
+Set in Discord with /bingoadmin staff add (no IDs to hunt for) or by pasting IDs into config/community.yaml. Members with the
 Manage Server permission can always approve.
 """
 

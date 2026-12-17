@@ -153,7 +153,7 @@ class SupplementaryTests(unittest.TestCase):
         self.assertIsNone(DATA.species["LECHONK"].male)  # not in the bundled Game Master
         from bingobot.cards import CardGenerator
         import yaml
-        gen = CardGenerator(DATA, yaml.safe_load((ROOT / "config/squares.yaml").read_text()))
+        gen = CardGenerator(DATA, yaml.safe_load((ROOT / "config/squares.example.yaml").read_text()))
         self.assertIn(gen._gender("LECHONK", __import__("random").Random(1)), ("\u2642", "\u2640"))
 
     def test_the_source_never_loses_to_the_supplement(self):
@@ -288,7 +288,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_default_config_points_at_watwowmap(self):
         import yaml
-        sources = yaml.safe_load((ROOT / "config/sources.yaml").read_text())["stats_sources"]
+        sources = yaml.safe_load((ROOT / "config/sources.example.yaml").read_text())["stats_sources"]
         self.assertEqual(sources[0]["url"], URL)
         self.assertEqual(sources[0]["name"], "watwowmap")
 

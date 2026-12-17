@@ -28,7 +28,7 @@ SAMPLES = [  # (label, dex, form id, shiny)
 
 
 def run(base_arg: str | None, http_factory=HttpClient, out=print) -> int:
-    base = base_arg or load_yaml(Path("config/sources.yaml")).get("uicons", {}).get("default_url")
+    base = base_arg or load_yaml(Path("config/sources.yaml") if Path("config/sources.yaml").exists() else Path("config/sources.example.yaml")).get("uicons", {}).get("default_url")
     if not base:
         out("No UICONS URL given and none in config/sources.yaml")
         return 2

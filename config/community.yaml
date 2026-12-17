@@ -1,8 +1,8 @@
 # Who may approve screenshots the bot is unsure about ("staff").
-# The easy way: in Discord, an admin runs  /bingo staff add  and picks a role or a person. No IDs needed.
+# The easy way: in Discord, an admin runs  /bingoadmin staff add  and picks a role or a person. No IDs needed.
 # Or paste IDs here (Discord: Settings > Advanced > Developer Mode on, then right-click a role/person > Copy ID).
 # Members with the Manage Server permission can always approve.
-staff_role_ids: []
+staff_role_ids: [336112085752741888]
 staff_user_ids: []
 
 # Everything tied to an event (checklists, review records, the screenshots re-posted for staff) is deleted this many

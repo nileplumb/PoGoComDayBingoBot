@@ -34,8 +34,14 @@ Runs on **Python 3.12** (`python3 --version`).
 python3 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                                   # then fill in DISCORD_TOKEN and BINGO_CONTACT
-python -m bingobot
+python -m bingobot                                     # first run also creates your config/*.yaml (see below)
 ```
+
+**Your config files.** The repository ships defaults as `config/*.example.yaml` (tracked in git). On first run the bot copies each one to
+`config/<name>.yaml`, the live copy you edit (staff roles, announce channel, win-message wording, rules...). Those live files are
+**git-ignored and never overwritten**, so pulling an update cannot clobber them. If an update adds an option your copy lacks, the bot
+logs which one at start-up and uses the built-in default until you copy the block across from the example. To reset a file, delete it and
+restart. (`BINGO_CONFIG_DIR` works too: examples are found in the project's own `config/` folder.)
 
 **Why a virtual environment?** It is optional, but recommended. It keeps this bot's libraries (Pillow, discord.py, ...) separate from
 the system Python, so they can't clash with other software. Recent Ubuntu/Debian releases also refuse system-wide `pip install`
@@ -79,13 +85,15 @@ are needed.
 | `BINGO_USER_AGENT` | Full User-Agent override |
 | `BINGO_SEED_SALT` | Change it to reshuffle every card for everyone |
 | `BINGO_UICONS_URL` | Default Pokémon artwork repository (otherwise `config/sources.yaml`) |
-| `BINGO_TYPE_UICONS_URL` | Default *type* icon repository, independent of the artwork one (otherwise `type_uicons` in `config/sources.yaml`; empty = bundled icons). Admins: `/bingo typeicons` |
+| `BINGO_TYPE_UICONS_URL` | Default *type* icon repository, independent of the artwork one (otherwise `type_uicons` in `config/sources.yaml`; empty = bundled icons). Admins: `/bingoadmin typeicons` |
 | `BINGO_DATA_DIR` / `BINGO_CONFIG_DIR` | Default `data` / `config` |
 | `LOG_LEVEL`, `LOG_JSON` | `INFO`; set `LOG_JSON=1` for one JSON object per line |
 | `LOG_FILE` | Log file path (default `logs/bingo.log`; set it empty to log to the console only) |
 | `LOG_MAX_MB`, `LOG_BACKUPS` | Size limit per log file (default 5 MB) and how many compressed old files to keep (default 5) |
 
 ## Commands
+
+Every admin command lives under **`/bingoadmin`**, a separate top-level command that Discord hides from anyone without Manage Server (Discord can only set permissions on a top-level command, which is why it is not inside `/bingo`). A new theme is announced with a sample card, both by the scheduled job (set `announce_channel_id` in `config/jobs.yaml`) and by `/bingoadmin theme refresh` when it finds a new one.
 
 | Command | Who | What |
 |---|---|---|
@@ -96,17 +104,18 @@ are needed.
 | `/bingo progress` | joined members | Your checklist (private): ✅ verified, ⏳ waiting for the group image, 🔎 with staff, ⬜ open |
 | `/bingo results` | anyone | Current standings with 🥇🥈🥉 and 🏅 finishers |
 | `/bingo winners [month]` | anyone | Archived winners of finished events (`2026-12`) |
-| `/bingo staff add / remove / list` | Manage Server (`list`: anyone) | Choose the role(s) and/or individual people who can approve unsure screenshots |
+| `/bingoadmin staff add / remove` | Manage Server | Choose the role(s) and/or individual people who can approve unsure screenshots |
+| `/bingo staff list` | anyone | Who can approve |
 | `/bingo win` | anyone | Post your card with the submission guidelines (`config/messages.yaml`) |
 | `/bingo theme show` | anyone | Current theme |
-| `/bingo theme set pokemon:<names> [kind] [title] [evolution] [move] [move_type] [hero_url]` | Manage Server | Override the theme for this server, e.g. `Gible`, or `Sandshrew, Alolan Sandshrew`; the optional fields fill the hero header (evolution sprite, charge move box, news header image) |
-| `/bingo theme clear` | Manage Server | Back to the scraped theme |
-| `/bingo theme refresh` | Manage Server | Scrape the news pages now (manual trigger) |
-| `/bingo uicons url:<repo>` | Manage Server | Choose the icon repository: paste its root or the link to its `index.json`. The bot checks it and reports what it found |
-| `/bingo reroll member:<m>` | Manage Server | Give one member a new card for this event |
-| `/bingo stats-refresh` | Manage Server | Re-download base stats now |
+| `/bingoadmin theme set pokemon:<names> [kind] [title] [evolution] [move] [move_type] [hero_url]` | Manage Server | Override the theme for this server, e.g. `Gible`, or `Sandshrew, Alolan Sandshrew`; the optional fields fill the hero header (evolution sprite, charge move box, news header image) |
+| `/bingoadmin theme clear` | Manage Server | Back to the scraped theme |
+| `/bingoadmin theme refresh` | Manage Server | Scrape the news pages now (manual trigger) |
+| `/bingoadmin uicons url:<repo>` | Manage Server | Choose the icon repository: paste its root or the link to its `index.json`. The bot checks it and reports what it found |
+| `/bingoadmin reroll member:<m>` | Manage Server | Give one member a new card for this event |
+| `/bingoadmin stats-refresh` | Manage Server | Re-download base stats now |
 
-`/bingo uicons` accepts the repo root (`https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS`), the link to its
+`/bingoadmin uicons` accepts the repo root (`https://raw.githubusercontent.com/nileplumb/PkmnHomeIcons/master/UICONS`), the link to its
 `index.json` (the same with `/index.json` on the end), or a `github.com/<owner>/<repo>/tree|blob/...` link.
 
 ## Pokémon data (WatWowMap masterfile)
@@ -178,7 +187,7 @@ The bot follows the [UICONS standard](https://github.com/UIcons/UIcons) for the 
   shows the standard icon (and the squares keep a two-tone look using a darker tint), and a Pokémon the repo doesn't have yet shows the
   substitute doll rather than breaking the card.
 * Missing type icons fall back to the bot's bundled set.
-* `/bingo uicons` (and `python tools/check_icons.py <link>`) report what a repo contains: Pokémon and shiny counts, type icons x/18, and
+* `/bingoadmin uicons` (and `python tools/check_icons.py <link>`) report what a repo contains: Pokémon and shiny counts, type icons x/18, and
   whether `0.png` is present.
 
 Not used by the bot (so not checked): the `gym`, `raid`, `invasion`, `pokestop`, `reward`, `weather` ... folders.
@@ -193,7 +202,7 @@ bingobot/
   jobs/      scheduled refresh jobs
   bot/       slash commands (thin: calls service.py)
   cards.py   pure, seeded card generation        service.py   wiring (no Discord imports)
-config/      sources.yaml  squares.yaml  jobs.yaml  messages.yaml  form_ids.json
+config/      *.example.yaml (tracked defaults)  ->  sources / squares / jobs / messages / community .yaml (yours, git-ignored)  form_ids.json
 ```
 
 * **Cards** are seeded from `(salt, server, event, user, re-roll count)`, so the same member always gets the same card for an event
@@ -294,7 +303,7 @@ every range). Anything unreadable or borderline (a CP one digit off, a size badg
 a Pokémon in the list without the glow) goes to **staff**: the screenshot is re-posted with Approve / Reject buttons, and the image is
 removed from Discord the moment someone decides. If it can't tell what a screenshot is at all, it simply asks for a clearer one.
 
-**Staff.** An admin runs `/bingo staff add` and picks a role or a single person: no IDs needed. IDs can also be pasted into
+**Staff.** An admin runs `/bingoadmin staff add` and picks a role or a single person: no IDs needed. IDs can also be pasted into
 `config/community.yaml`. Members with Manage Server can always approve.
 
 **Winners.** A card is complete when all its squares are verified; its time is the **submission time of the last piece of evidence**

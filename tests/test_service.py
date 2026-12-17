@@ -18,7 +18,7 @@ from bingobot.service import BingoService, ServiceError
 from bingobot.stats import StatsProvider
 from bingobot.store import JsonStore
 
-RULES = yaml.safe_load((ROOT / "config/squares.yaml").read_text())
+RULES = yaml.safe_load((ROOT / "config/squares.example.yaml").read_text())
 UICONS = "https://example.test/UICONS"
 
 

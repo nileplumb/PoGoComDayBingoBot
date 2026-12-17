@@ -7,7 +7,7 @@ from helpers import ROOT, bundled_stats
 from bingobot.cards import CardError, CardGenerator, MALE, FEMALE
 from bingobot.models import PokemonRef, Theme
 
-RULES = yaml.safe_load((ROOT / "config/squares.yaml").read_text())
+RULES = yaml.safe_load((ROOT / "config/squares.example.yaml").read_text())
 STATS = bundled_stats()
 GEN = CardGenerator(STATS, RULES)
 

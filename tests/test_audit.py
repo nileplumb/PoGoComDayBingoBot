@@ -131,10 +131,29 @@ class StatProfileTests(unittest.TestCase):
         plan = self.plan(["VULPIX", "VULPIX_ALOLA"])
         self.assertEqual((len(plan.profiles), plan.marker, plan.layout), (1, "none", "table"))
 
-    def test_different_stats_and_typings_use_type_icons(self):
+    def test_different_stats_and_typings_use_type_icons_for_the_difference_only(self):
         plan = self.plan(["DIGLETT", "DIGLETT_ALOLA"])
         self.assertEqual((len(plan.profiles), plan.marker), (2, "type"))
         self.assertEqual(DATA.species["DIGLETT_ALOLA"].types, (5, 9))  # Ground / Steel
+        self.assertEqual(plan.types, ((5,), (9,)))  # Diglett: Ground; Alolan Diglett: just the Steel it adds
+
+    def test_a_single_pokemon_gets_no_icons(self):
+        for keys in (["TREECKO"], ["GIBLE"], ["CHARCADET"]):
+            plan = self.plan(keys)
+            self.assertEqual((len(plan.profiles), plan.marker, plan.types), (1, "none", ()), keys)
+
+    def test_slowpoke_forms_share_stats_here_so_share_a_column(self):
+        self.assertEqual(len(self.plan(["SLOWPOKE", "SLOWPOKE_GALARIAN"]).profiles), 1)
+
+    def test_slowpoke_would_be_identified_by_water_and_psychic_if_its_stats_differed(self):
+        import copy
+        from dataclasses import replace
+
+        data = copy.copy(DATA)
+        data.species = dict(DATA.species)
+        data.species["SLOWPOKE_GALARIAN"] = replace(DATA.species["SLOWPOKE_GALARIAN"], stamina=150)
+        plan = plan_extended(data, ["SLOWPOKE", "SLOWPOKE_GALARIAN"])
+        self.assertEqual((len(plan.profiles), plan.marker, plan.types), (2, "type", ((11,), (14,))))  # Water; Psychic
 
     def test_gender_distinguishes_indeedee(self):
         plan = self.plan(["INDEEDEE"])  # the plainly named species brings its other gender
@@ -192,12 +211,12 @@ class ExtendedRenderingTests(ServiceCase):
             gen = self.service._generator()
             assets = self.service._assets_for("b", theme, gen.generate(theme, 1, 1, "s"), gen, True)
             self.assertEqual((assets.marker, len(assets.cp_tables)), (marker, columns), names)
-        # Diglett's second column carries the resolved form's own two type icons (Ground + Steel), the first one icon
+        # Diglett's columns carry only what differs: Ground, and Steel
         self.service.set_manual_theme(1, ["Diglett", "Alolan Diglett"], None, "monthly")
         theme = self.service.theme_for(1)
         gen = self.service._generator()
         assets = self.service._assets_for("b", theme, gen.generate(theme, 1, 1, "s"), gen, True)
-        self.assertEqual([len(i) for i in assets.type_icons], [1, 2])
+        self.assertEqual([len(i) for i in assets.type_icons], [1, 1])  # Ground; and only the Steel that Alolan Diglett adds
 
     def test_pumpkaboo_lineup_has_one_row_per_profile(self):
         self.service.set_manual_theme(1, ["Pumpkaboo"], None, "monthly")
@@ -240,3 +259,80 @@ class IndependentIconSourceTests(ServiceCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CommandLayoutTests(unittest.TestCase):
+    def tree(self):
+        import discord
+        from discord import app_commands
+        from bingobot.bot.client import register
+
+        class Bot:
+            announce_channel_id = None
+
+        tree = app_commands.CommandTree.__new__(app_commands.CommandTree)
+        tree._global_commands, tree._guild_commands, tree._context_menus = {}, {}, {}
+        register(tree, object(), Bot())
+        return tree._global_commands
+
+    def names(self, group):
+        out = set()
+        for c in group.commands:
+            out |= {f"{c.name} {s.name}" for s in c.commands} if hasattr(c, "commands") else {c.name}
+        return out
+
+    def test_admin_commands_are_a_separate_hidden_top_level_group(self):
+        top = self.tree()
+        self.assertEqual(set(top), {"bingo", "bingoadmin"})
+        self.assertTrue(top["bingoadmin"].default_permissions.manage_guild)
+        self.assertIsNone(top["bingo"].default_permissions)
+        self.assertEqual(self.names(top["bingoadmin"]), {"theme set", "theme clear", "theme refresh", "staff add", "staff remove",
+                                                         "uicons", "typeicons", "reroll", "stats-refresh"})
+        member = self.names(top["bingo"])
+        self.assertEqual(member, {"join", "card", "win", "progress", "results", "winners", "theme show", "staff list",
+                                  "submit pokemon", "submit group"})
+
+
+class UserConfigTests(unittest.TestCase):
+    def test_first_run_creates_every_live_file_from_its_example(self):
+        import tempfile
+        from bingobot.config_files import ensure_user_configs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            made = ensure_user_configs(Path(tmp) / "config")
+            self.assertEqual(sorted(made), ["community.yaml", "jobs.yaml", "messages.yaml", "sources.yaml", "squares.yaml"])
+            for name in made:
+                self.assertEqual((Path(tmp) / "config" / name).read_text(), (ROOT / "config" / name.replace(".yaml", ".example.yaml")).read_text())
+
+    def test_existing_files_are_never_overwritten_and_missing_options_are_reported(self):
+        import tempfile
+        from bingobot.config_files import ensure_user_configs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp)
+            ensure_user_configs(config)
+            (config / "community.yaml").write_text("staff_role_ids: [336112085752741888]\n")  # an edited, older file
+            with self.assertLogs("bingobot.config_files", level="WARNING") as logs:
+                self.assertEqual(ensure_user_configs(config), [])
+            self.assertEqual((config / "community.yaml").read_text(), "staff_role_ids: [336112085752741888]\n")
+            self.assertIn("lacks options", logs.output[0])
+            self.assertIn("retention_days", " ".join(r.options for r in logs.records if hasattr(r, "options")))
+
+    def test_live_files_are_ignored_by_git_and_examples_are_not(self):
+        ignore = (ROOT / ".gitignore").read_text().split()
+        self.assertIn("config/*.yaml", ignore)
+        self.assertIn("!config/*.example.yaml", ignore)
+
+    def test_win_guidelines_describe_the_screenshot_flow(self):
+        text = yaml.safe_load((ROOT / "config/messages.example.yaml").read_text())["win_guidelines"]
+        self.assertNotIn("collage", text.lower())
+        self.assertIn("{member}", text)
+        text.format(member="@x")  # braces are valid for .format
+
+
+class SampleCardTests(ServiceCase):
+    def test_a_sample_card_renders_without_joining(self):
+        service = self.make(StubScraper([__import__("test_service").monthly_event("Gible", 2026, 12)]), today=dt.date(2026, 12, 4))
+        theme = service.refresh_theme().theme
+        png = service.render_sample(1, theme)
+        self.assertEqual(Image.open(__import__("io").BytesIO(png)).width, 514)

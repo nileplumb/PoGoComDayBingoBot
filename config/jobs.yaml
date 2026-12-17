@@ -8,7 +8,7 @@ jobs:
     kind: refresh_theme
     every_hours: 12
     # Set a channel ID to post a sample card whenever the theme changes.
-    announce_channel_id: null
+    announce_channel_id: 1582570070326911016
 
   # Deletes expired event data and review messages (with their screenshots) and sweeps stray temp files.
   - name: cleanup

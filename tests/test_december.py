@@ -32,7 +32,7 @@ IDENTIFIERS = {"Vulpix": "37_f55", "Alolan Vulpix": "37_f56", "Grookey": "810", 
                "Tinkatink": "957", "Piplup": "393", "Zorua": "570", "Pawniard": "624", "Sobble": "816", "Nickit": "827",
                "Frigibax": "996", "Gible": "443", "Deino": "633"}
 STATS = bundled_stats()
-RULES = yaml.safe_load((ROOT / "config/squares.yaml").read_text())
+RULES = yaml.safe_load((ROOT / "config/squares.example.yaml").read_text())
 
 
 def december_event():
@@ -427,9 +427,9 @@ class TypingOnCardsTests(ServiceCase):
         self.assertEqual([len(icons) for icons in assets.type_icons], [1, 2])  # Fire; Ice + Fairy
         self.assertEqual(sorted(self.icons.type_requests), [10, 15, 18])
 
-    def test_a_single_dual_type_pokemon(self):
-        assets = self.extended_assets(["Gible"])  # Dragon / Ground
-        self.assertEqual([len(icons) for icons in assets.type_icons], [2])
+    def test_a_single_pokemon_has_no_column_icons(self):
+        assets = self.extended_assets(["Gible"])  # nothing differs, so nothing to identify
+        self.assertEqual((assets.marker, assets.type_icons), ("none", []))
 
 
 class DiscoveryTests(unittest.TestCase):

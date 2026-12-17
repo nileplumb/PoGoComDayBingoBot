@@ -11,6 +11,14 @@
 - **Extended CP table**: one column per distinct stat profile; configurable identification (`extended:` in `config/squares.yaml`); line-up
   fallback when there are more profiles than columns. Replaces the per-featured-form columns (identical Vulpix columns, silent drop of a 3rd/4th).
 - **Type icons** have their own source, cache and fallback (`type_uicons`, `/bingo typeicons`, `BINGO_TYPE_UICONS_URL`).
+- **Admin split**: every admin command moved to a separate top-level `/bingoadmin` group (hidden by Discord from anyone without Manage Server);
+  `/bingo` keeps the member commands, `theme show` and `staff list`.
+- **Sample card with theme announcements**: the scheduled job and `/bingoadmin theme refresh` post the new theme with a sample card (text-only if the card fails).
+- **Extended column icons only where stats differ**: a single profile shows none, and with two profiles each column shows only the type(s) that
+  set it apart (Alolan Diglett: Steel).
+- **Config files**: defaults are now `config/*.example.yaml` (tracked); `config/*.yaml` are git-ignored and created from them on first run, never
+  overwritten, with a start-up note listing options an update added that your copy lacks. `messages.example.yaml` now describes the screenshot flow
+  (no collage apps).
 - Test masterfile fixture refreshed to the supplied `master-latest-raw.json`.
 
 

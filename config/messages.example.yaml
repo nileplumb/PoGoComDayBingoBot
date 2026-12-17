@@ -1,0 +1,7 @@
+# Text for /bingo win. Placeholders: {member}  (literal curly braces must be doubled: {{ }})
+win_title: "{event} Shoutout!"
+win_guidelines: |
+  :one: Submit **screenshots** showing your caught Pokémon.
+  :two: An appraisal screenshot of each event Pokémon you caught today, ideally renamed e.g. bingo1, bingo2.
+  :three: A screenshot showing all of your bingo Pokémon in your inventory from today's catches.
+  Here is {member}'s bingo card for reference:

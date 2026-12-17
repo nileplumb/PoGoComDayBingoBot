@@ -50,3 +50,33 @@
 01:29:57 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=False detail=Theme: Celebrate the year with every Pokémon from Community Days in 2026! (14 Pokémon).
 01:30:07 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
 02:06:10 INFO    discord.gateway: Shard ID None has successfully RESUMED session 0cb10376e7b1d610a9c312738b1cea07.
+23:00:28 INFO    __main__: starting jobs=3 screenshot_checking=True
+23:00:28 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+23:00:28 WARNING discord.client: davey is not installed, voice will NOT be supported
+23:00:28 INFO    discord.client: logging in using static token
+23:00:31 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: b627dfaf9939deaf25e805b44bb849d3).
+23:00:33 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+23:00:35 INFO    bingobot.stats.gamemaster: stats loaded origin=cache source=watwowmap species=1403
+23:00:37 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+23:00:38 INFO    bingobot.stats.gamemaster: stats refreshed source=watwowmap species=1403 moves=555
+23:00:38 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=True
+23:00:54 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=True detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+23:00:55 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+23:21:19 INFO    __main__: starting jobs=3 screenshot_checking=True
+23:21:19 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+23:21:19 WARNING discord.client: davey is not installed, voice will NOT be supported
+23:21:19 INFO    discord.client: logging in using static token
+23:21:21 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: 7b31096182b87062c81b5d0b8d1c27e9).
+23:21:23 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+23:21:25 INFO    bingobot.stats.gamemaster: stats loaded origin=bundled snapshot source=bundled:master-latest-raw.json species=1403
+23:21:26 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+23:21:27 INFO    bingobot.stats.gamemaster: stats refreshed source=watwowmap species=1403 moves=555
+23:21:27 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=True
+23:21:43 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=True detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+23:21:45 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+23:24:45 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+23:24:47 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+23:24:49 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+23:26:27 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+23:26:27 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+23:26:27 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png

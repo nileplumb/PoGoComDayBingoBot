@@ -24,7 +24,7 @@ parser.add_argument("target", help="URL or path to a saved HTML file")
 parser.add_argument("--save", help="write the fetched HTML here (for use as a test fixture)")
 args = parser.parse_args()
 
-cfg = load_yaml(Path("config/sources.yaml")).get("scraper", {})
+cfg = load_yaml(Path("config/sources.yaml") if Path("config/sources.yaml").exists() else Path("config/sources.example.yaml")).get("scraper", {})
 if args.target.startswith("http"):
     settings = Settings.from_env(require_token=False)
     with tempfile.TemporaryDirectory() as tmp:

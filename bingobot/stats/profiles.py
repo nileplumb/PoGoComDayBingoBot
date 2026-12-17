@@ -44,6 +44,7 @@ class ExtendedPlan:
     marker: str  # what is drawn above each column: "none" | "type" | "gender" | "pokemon"
     genders: tuple[str | None, ...]  # per profile, only meaningful when marker == "gender"
     layout: str  # "table" (one or two CP columns) | "lineup" (too many profiles for a table)
+    types: tuple[tuple[int, ...], ...] = ()  # per profile, the type ids to draw when marker == "type" (see distinguishing_types)
 
 
 def _is_regional(stats: StatsData, key: str, markers: tuple[str, ...]) -> bool:
@@ -103,6 +104,18 @@ def _types_tell_apart(stats: StatsData, profiles: tuple[Profile, ...]) -> bool:
     return len(set(typings)) == len(typings)
 
 
+def distinguishing_types(stats: StatsData, profiles: tuple[Profile, ...]) -> tuple[tuple[int, ...], ...]:
+    """The type icon(s) each column needs: only what sets it apart from the other columns. Alolan Diglett (Ground/Steel) against
+    Diglett (Ground) is just Steel; Slowpoke (Water/Psychic) against Galarian Slowpoke (Psychic) is Water. A column with nothing
+    of its own keeps its full typing (Diglett: Ground; Galarian Slowpoke: Psychic) so it is still identified."""
+    typings = [stats.species[p.key].types for p in profiles]
+    marks = []
+    for n, own in enumerate(typings):
+        others = {t for m, other in enumerate(typings) if m != n for t in other}
+        marks.append(tuple(t for t in own if t not in others) or own)
+    return tuple(marks)
+
+
 def plan_extended(
     stats: StatsData,
     featured: list[str],
@@ -117,10 +130,8 @@ def plan_extended(
         return ExtendedPlan((), "none", (), "table")
     genders = tuple(_gender_of(stats, p) for p in profiles)
     if len(profiles) == 1:
-        # one shared column. Its type icon(s) only when every form in it has the same typing (Vulpix is Fire, Alolan Vulpix Ice:
-        # an icon would be wrong for one of them, and typing alone is no reason for a second column).
-        same = len({stats.species[k].types for k in profiles[0].keys}) == 1
-        return ExtendedPlan(profiles, "type" if same else "none", genders, "table")
+        # one shared column: nothing differs, so there is nothing to identify (no icons above it)
+        return ExtendedPlan(profiles, "none", genders, "table")
     if len(profiles) > max(1, int(max_columns)):
         return ExtendedPlan(profiles, "pokemon", genders, "lineup")
 
@@ -137,4 +148,5 @@ def plan_extended(
         marker = "gender"
     else:
         marker = "pokemon"
-    return ExtendedPlan(profiles, marker, genders, "table")
+    types = distinguishing_types(stats, profiles) if marker == "type" else ()
+    return ExtendedPlan(profiles, marker, genders, "table", types)

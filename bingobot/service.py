@@ -187,7 +187,7 @@ class BingoService:
     def uicons_for(self, guild_id: int) -> str:
         url = self.store.get("guilds", str(guild_id), "uicons_url") or self.default_uicons_url
         if not url:
-            raise ServiceError("No UICONS repository is configured. An admin can set one with /bingo uicons.")
+            raise ServiceError("No UICONS repository is configured. An admin can set one with /bingoadmin uicons.")
         return url
 
     def type_uicons_for(self, guild_id: int) -> str | None:
@@ -444,7 +444,7 @@ class BingoService:
     def render_card(self, guild_id: int, user_id: int, extended: bool = False) -> RenderedCard:
         theme = self.theme_for(guild_id)
         if theme is None:
-            raise ServiceError("There is no active bingo theme yet. An admin can set one with /bingo theme set.")
+            raise ServiceError("There is no active bingo theme yet. An admin can set one with /bingoadmin theme set.")
         self._require_joined(guild_id, theme, user_id)
         base = self.uicons_for(guild_id)
         generator = self._generator()
@@ -461,6 +461,18 @@ class BingoService:
         if not self.entries.is_joined(guild_id, theme.event_key, user_id):
             raise NotJoinedError(f"No card yet: join this event first with `/bingo join` ({theme.title}).")
 
+    SAMPLE_USER = 0  # a fixed pseudo-member, so the announced sample card is the same every time and belongs to nobody
+
+    def render_sample(self, guild_id: int, theme: Theme | None = None) -> bytes:
+        """A sample card (standard, not extended) for announcing a theme. No membership needed."""
+        theme = theme or self.theme_for(guild_id)
+        if theme is None:
+            raise ServiceError("There is no active bingo theme yet.")
+        generator = self._generator()
+        card = self._card_for(guild_id, self.SAMPLE_USER, theme, generator)
+        assets = self._assets_for(self.uicons_for(guild_id), theme, card, generator, False, type_base=self.type_uicons_for(guild_id))
+        return self.renderer.generate(card, assets, extended=False)
+
     def _card_for(self, guild_id: int, user_id: int, theme: Theme, generator: CardGenerator) -> Card:
         reroll = int(self.store.get("rerolls", self._reroll_key(guild_id, theme.event_key, user_id), default=0))
         try:
@@ -472,7 +484,7 @@ class BingoService:
         """Opt a member in to the active event only. Nothing carries over to later months."""
         theme = self.theme_for(guild_id)
         if theme is None:
-            raise ServiceError("There is no active bingo theme yet. Ask an admin to set one with /bingo theme set.")
+            raise ServiceError("There is no active bingo theme yet. Ask an admin to set one with /bingoadmin theme set.")
         now = now or dt.datetime.now(dt.timezone.utc)
         ends = theme.ends_on
         today = self._today()
@@ -567,9 +579,9 @@ class BingoService:
             return
         assets.cp_tables = [generator.cp_table(p.key) for p in plan.profiles]
         assets.marker = plan.marker
-        if plan.marker == "type":  # each column's own (resolved) typing: one icon, or two for a dual type
-            assets.type_icons = [[i for i in (self.icons.type_icon(type_base, t) for t in species[p.key].types) if i is not None]
-                                 for p in plan.profiles]
+        if plan.marker == "type":  # only the type(s) that set each column apart, from the resolved forms' typings
+            assets.type_icons = [[i for i in (self.icons.type_icon(type_base, t) for t in types) if i is not None]
+                                 for types in plan.types]
         elif plan.marker == "pokemon":
             assets.type_icons = [[i] if (i := self._icon(base, ref_of(p.key))) is not None else [] for p in plan.profiles]
         elif plan.marker == "gender":
@@ -718,7 +730,7 @@ class BingoService:
 
     def decide_review(self, guild_id: int, review_id: str, approve: bool, staff_id: int, role_ids: list[int], is_admin: bool) -> DecisionOutcome:
         if not self.staff.is_staff(guild_id, staff_id, role_ids, is_admin):
-            raise ServiceError("Only staff can approve or reject submissions. An admin can add you with /bingo staff add.")
+            raise ServiceError("Only staff can approve or reject submissions. An admin can add you with /bingoadmin staff add.")
         review = self.store.get("reviews", str(guild_id), review_id)
         if review is None or review.get("status") != "open":
             raise ServiceError("That review has already been decided (or has expired).")
