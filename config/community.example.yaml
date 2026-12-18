@@ -8,3 +8,8 @@ staff_user_ids: []
 # Everything tied to an event (checklists, review records, the screenshots re-posted for staff) is deleted this many
 # days after the event ends. Archived winners tables are kept.
 retention_days: 7
+
+# Your community's timezone, as an IANA name (Europe/London, America/Chicago, Australia/Sydney ...). Entries stay open until the end
+# of the event's last listed day in this timezone; a later submission goes to staff to decide rather than being turned away.
+# Leave it empty to use the computer the bot runs on. (Catch dates need no timezone: the game prints the player's own local date.)
+timezone: ""

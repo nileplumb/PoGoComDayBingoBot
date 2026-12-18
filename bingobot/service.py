@@ -15,6 +15,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -176,8 +177,33 @@ class BingoService:
         self.staff = StaffRegistry(store, community)
         self.retention = Retention(store, int(community.get("retention_days", 7)))
         self.screens = ScreenReader(ocr)
+        self._tz = self._community_timezone(community.get("timezone"))
 
     # ---- helpers ----------------------------------------------------------
+
+    @staticmethod
+    def _community_timezone(name) -> "ZoneInfo | None":
+        """The community's own timezone (an IANA name such as Europe/London), or None to use the host's local time. Nothing is
+        hard-wired, so each admin running their own community gets their own local end-of-day."""
+        if not name:
+            return None
+        try:
+            return ZoneInfo(str(name))
+        except (ZoneInfoNotFoundError, ValueError):
+            log.warning("unknown timezone in the community config; using the host's local time", extra={"timezone": str(name)})
+            return None
+
+    def _late_reason(self, theme: Theme, submitted_ms: int) -> str | None:
+        """Entries stay open until the end of the event's last listed day (local time). A later submission is never auto-rejected:
+        it goes to staff, who know the community and can allow it."""
+        ends = theme.ends_on
+        if not ends:
+            return None
+        when = dt.datetime.fromtimestamp(submitted_ms / 1000, self._tz)
+        if when.date() <= ends:
+            return None
+        zone = f" {when.tzname()}" if when.tzname() else ""
+        return f"Submitted after the event closed (the last day was {ends.isoformat()}; sent {when:%Y-%m-%d %H:%M}{zone})."
     def _generator(self) -> CardGenerator:
         return CardGenerator(self.stats.get(), self.rules)
 
@@ -660,7 +686,11 @@ class BingoService:
         theme, card, specs = self._context(guild_id, user_id)
         saved = self.entries.squares(guild_id, theme.event_key, user_id)
         open_specs = [s for s in specs if s.index not in saved]
-        verdict: Verdict = judge_pokemon(self.screens.appraisal(image), open_specs, self._event_days(theme))
+        known_order = next((e.get("date_order") for e in saved.values() if e.get("date_order")), None)  # this player's own date format
+        verdict: Verdict = judge_pokemon(self.screens.appraisal(image), open_specs, self._event_days(theme), known_order)
+        late = self._late_reason(theme, submitted_ms)
+        if late and verdict.outcome == "pending_group":
+            verdict.outcome, verdict.reason = "review", late
         spec = next((s for s in specs if s.index == verdict.square), None)
         if verdict.outcome == "reject":
             return Outcome("rejected", f"\u274C {verdict.reason}")
@@ -670,11 +700,12 @@ class BingoService:
             review = self._new_review(guild_id, theme, user_id, "pokemon", spec, verdict.reason, submitted_ms)
             self.entries.put_square(guild_id, theme.event_key, user_id, spec.index, {
                 "status": REVIEW, "stage": "pokemon", "cps": verdict.cps, "submitted_at": submitted_ms,
-                "reason": verdict.reason, "review_id": review.review_id})
+                "reason": verdict.reason, "review_id": review.review_id, "date_ok": verdict.date_ok, "date_order": verdict.date_order})
             return Outcome("review", f"\U0001F50E I'm not sure about this one ({verdict.reason}). Staff will take a look.", review)
         self.entries.put_square(guild_id, theme.event_key, user_id, spec.index, {
-            "status": PENDING_GROUP, "cps": verdict.cps, "submitted_at": submitted_ms})
-        return Outcome("pending", f"\u2705 Square {spec.index + 1} ({spec.label}) looks good. Now send your group image to confirm it was caught today.")
+            "status": PENDING_GROUP, "cps": verdict.cps, "submitted_at": submitted_ms,
+            "date_ok": verdict.date_ok, "date_order": verdict.date_order})
+        return Outcome("pending", f"\u2705 Square {spec.index + 1} ({spec.label}) looks good. Now send your group image to confirm its CP.")
 
     def submit_group(self, guild_id: int, user_id: int, image: Image.Image, submitted_ms: int) -> Outcome:
         """The Pokémon list screenshot: confirms same-day catches and that CPs weren't changed by levelling up."""
@@ -683,7 +714,7 @@ class BingoService:
         by_index = {s.index: s for s in specs}
         saved = self.entries.squares(guild_id, theme.event_key, user_id)
         pending = [
-            PendingSquare(i, entry.get("cps", []), by_index[i].low, by_index[i].high)
+            PendingSquare(i, entry.get("cps", []), by_index[i].low, by_index[i].high, bool(entry.get("date_ok")))
             for i, entry in sorted(saved.items()) if entry.get("status") == PENDING_GROUP and i in by_index
         ]
         if not pending:
@@ -692,6 +723,10 @@ class BingoService:
         if not group.cells:
             return Outcome("unclear", "\u2753 I couldn't read any Pokémon in that image. Send the Pokémon list screenshot (the one with the CP numbers).")
         result = judge_group(group, pending)
+        late = self._late_reason(theme, submitted_ms)
+        if late and result.verified:  # a late group image is staff's call, not an automatic pass
+            result.review.extend((i, late) for i in result.verified)
+            result.verified = []
         reviews = []
         for index in result.verified:
             entry = saved[index]

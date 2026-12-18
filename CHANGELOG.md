@@ -1,5 +1,40 @@
 # Changelog
 
+## Size badges, Android, long lists
+
+Tested on a Xiaomi 17T Pro (Android, 1280x2772) and re-checked against all earlier phones: 8 of 9 size badges read correctly, the ninth
+(a dimmed Charizard) is "unknown" for staff, and none of 43 screenshots without a badge got a false one.
+
+- **Size pills (XS/XXS/XL/XXL) were being missed on Android and under the appraisal overlay, and a miss counted as "no badge", which
+  rejects a real XXL.** The old colour test needed a strongly saturated pill; the normal pill is a pale teal and is dimmed to grey-teal
+  by the overlay. The pill is now found by hue and by shape (a compact bubble about 3-9% of the screen width, so the wide blue Great /
+  Ultra / Remote Trade pills can't pass for it), and its letters are judged one at a time (X and L by shape, S with OCR agreeing)
+  instead of OCR-ing the word, which dropped or merged the X's. A pill that is only partly visible is now "unknown" (staff), never "no badge".
+- **Gold personal-record badges** (gold pill, TALLEST / SHORTEST under the height) read exactly like teal ones; `tag_record` notes which
+  style it was. It is informational: an XXL is an XXL either way.
+- **Species from the candy line** now falls back to a targeted read of that band when the whole-page pass misses it (a nickname such as
+  "xxl" or a tag called Xxl is never used as the species).
+- Handles lightning/battle effects across the CP, item pop-ups, a traded Pokémon from abroad, and a long scrolled list with a half-visible
+  last row.
+
+## Verification: other phones, multi-day events, genderless species
+
+Tested against 41 real screenshots (iPhone 17 / 14 Pro / 11 / 7) with ground truth: page CP 16/27 -> 41/41 (no confident errors), gender
+38/38, dates 41/41, group lists exact on all five phones.
+
+- **CP on a Pokémon's page** is found from the white digits (size scales with screen width), split into single digits and voted on. Fixes
+  the iPhone 7 (digits sat lower than the old crop), the white corner circle read as an extra digit (685 -> 6855), `5` read as `9`, and
+  4-digit CPs on pale backgrounds. The group list uses the same digit-by-digit read when the quick read isn't clear.
+- **Gender**: the female icon template was added; the search area is anchored by screen *width* (fixes the iPhone 7 missing ♂). Species
+  with no gender show no icon: that is now "no gender", not an unreadable screenshot, and never satisfies a ♂/♀ clue.
+- **Group image**: a square is verified by the same CP plus a catch date read inside the event. The blue same-day glow is a bonus only
+  (never required, never counted on a shiny, whose cyan sprite used to trigger it). Shiny cells are detected from the sparkle icon.
+- **Dates**: an ambiguous date (04/12) now needs both readings to be event days; a day above 12 proves the player's format, which is
+  remembered for their later screenshots.
+- **Closing time**: entries close at the end of the event's last listed day in the community's own `timezone` (new option in
+  `community.yaml`; empty = the host's local time). Late submissions go to staff, never auto-rejected. Nothing is fixed to one zone.
+- The place line on the page ("around ...") is deliberately not used: it is missing on traded Pokémon and unreliable near borders.
+
 ## Audit fixes
 
 - **Chilling Water / Alolan Ninetales**: the masterfile parse was correct (form 58 carries elite move 488); the bug was the move *name* lookup, which

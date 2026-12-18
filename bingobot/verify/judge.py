@@ -2,8 +2,9 @@
 
   reject         only when the evidence is clear (wrong Pokémon, not an event day, CP confidently outside every range)
   review         whenever something needed is unreadable or uncertain: a staff member decides
-  pending_group  looks right; the group image must confirm it was caught today and the CP wasn't levelled up
-  verified       the group image shows the same CP with the same-day glow
+  pending_group  looks right; the group image must confirm the CP wasn't changed (levelled up) since
+  verified       the group image shows the same CP, and the catch date was read inside the event (or, failing that, the same-day glow
+                 is there). The glow is only ever a bonus: its absence never blocks a Pokémon whose date was read.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ class SquareSpec:
     low: int
     high: int
     clue: str | None = None  # "♂" / "♀" / "XXL" / "XXS" / "XL" / "XS"
+    genderless: bool = False  # the species has no gender, so the game shows no ♂/♀ icon at all
 
     @property
     def label(self) -> str:
@@ -37,6 +39,8 @@ class Verdict:
     reason: str
     square: int | None = None
     cps: list[int] = field(default_factory=list)
+    date_ok: bool = False  # the catch date was read on the page and lies inside the event
+    date_order: str | None = None  # "dmy" / "mdy" when this screenshot proves the player's date format
 
 
 def squares_from_card(card, stats) -> list[SquareSpec]:
@@ -48,8 +52,10 @@ def squares_from_card(card, stats) -> list[SquareSpec]:
         m = re.match(r"CP:\s*(\d+)-(\d+)", cell.lines[0])
         if not m:
             continue
-        species = normalise_name(stats.species[cell.key].species) if cell.key in stats.species else normalise_name(cell.key)
-        specs.append(SquareSpec(index, cell.key, species, int(m.group(1)), int(m.group(2)), cell.lines[1] if len(cell.lines) > 1 else None))
+        known = stats.species.get(cell.key)
+        species = normalise_name(known.species) if known else normalise_name(cell.key)
+        specs.append(SquareSpec(index, cell.key, species, int(m.group(1)), int(m.group(2)),
+                                cell.lines[1] if len(cell.lines) > 1 else None, bool(known and known.genderless)))
     return specs
 
 
@@ -60,7 +66,8 @@ def _clue_state(square: SquareSpec, a: Appraisal) -> str:
         return "ok"
     if clue in (MALE, FEMALE):
         if a.gender is None:
-            return "unknown"  # we can only recognise icons we have a template for
+            # No icon is what a genderless species looks like, but on any other species it just means we couldn't see one.
+            return "mismatch" if square.genderless else "unknown"
         return "ok" if a.gender == clue else "mismatch"
     # size tags
     if not a.tag_checked:
@@ -72,7 +79,8 @@ def _clue_state(square: SquareSpec, a: Appraisal) -> str:
     return "mismatch" if clue in ("XXL", "XXS") else "unknown"  # XXL/XXS always show a badge; XL/XS may not
 
 
-def judge_pokemon(a: Appraisal, open_squares: list[SquareSpec], event_days: list[date] | None) -> Verdict:
+def judge_pokemon(a: Appraisal, open_squares: list[SquareSpec], event_days: list[date] | None, date_order: str | None = None) -> Verdict:
+    """``date_order`` is the player's own date format ("dmy" / "mdy") if an earlier screenshot of theirs already proved it."""
     if not open_squares:
         return Verdict("reject", "Every square on your card already has a Pokémon submitted.")
 
@@ -92,10 +100,22 @@ def judge_pokemon(a: Appraisal, open_squares: list[SquareSpec], event_days: list
     else:
         species_certain = bool(reliable) and any(h in (s.species, s.key) for s in matching for h in reliable.values())
 
-    # Date: only judged when the appraisal overlay shows it.
-    if event_days and a.caught_on and not any(d in event_days for d in a.caught_on):
+    # Date: only judged when the appraisal overlay shows it. A date like 04/12 reads two ways (4 December / 12 April); the screenshot
+    # itself settles it when the day is above 12, otherwise the player's known format does. If neither does, the date only counts when
+    # *both* readings are event days: one fitting is not enough, so a stray 12/03 can't slip through as 03/12.
+    date_ok = False
+    candidates = list(dict.fromkeys(a.caught_on))
+    if event_days and candidates:
+        order = a.date_order or date_order
+        if len(candidates) == 2 and order in ("dmy", "mdy"):
+            candidates = [candidates[0] if order == "dmy" else candidates[1]]  # the reader lists day-first first
+        inside = [d in event_days for d in candidates]
         shown = a.caught_raw or "an earlier date"
-        return Verdict("reject", f"That Pokémon was caught on {shown}, which isn't an event day.")
+        if not any(inside):
+            return Verdict("reject", f"That Pokémon was caught on {shown}, which isn't an event day.")
+        if not all(inside):
+            return Verdict("review", f"The catch date {shown} could be day/month or month/day and only one reading is an event day.", matching[0].index)
+        date_ok = True
 
     # CP
     cps = a.cp.candidates
@@ -115,7 +135,7 @@ def judge_pokemon(a: Appraisal, open_squares: list[SquareSpec], event_days: list
         best = sorted(ok, key=lambda s: (s.clue is None, s.index))[0]  # use up a clue square before a plain one
         if not species_certain:
             return Verdict("review", "The CP and clue fit, but I couldn't confirm the species from the screenshot.", best.index, cps)
-        return Verdict("pending_group", "Looks good.", best.index, cps)
+        return Verdict("pending_group", "Looks good.", best.index, cps, date_ok=date_ok, date_order=a.date_order)
     unknown = [s for s, state in states if state == "unknown"]
     if unknown:
         what = unknown[0].clue
@@ -130,6 +150,7 @@ class PendingSquare:
     cps: list[int]
     low: int
     high: int
+    date_ok: bool = False  # the catch date was already confirmed from the Pokémon's own page
 
 
 @dataclass
@@ -140,7 +161,10 @@ class GroupResult:
 
 
 def judge_group(group: GroupScreen, pending: list[PendingSquare]) -> GroupResult:
-    """Confirm pending squares: the same CP must appear in the list with the same-day glow. Each list cell confirms one square."""
+    """Confirm pending squares: the same CP must appear in the list (so it wasn't powered up since). That CP plus a catch date already
+    read inside the event is enough. If the date couldn't be read, the same-day glow can stand in for it; with neither, staff decide.
+    A missing glow is never held against a Pokémon (multi-day events never have it), and a shiny never counts as glowing because its
+    sprite is cyan too. Each list cell confirms one square."""
     result = GroupResult()
     used: set[tuple[int, int]] = set()
     for square in pending:
@@ -148,13 +172,14 @@ def judge_group(group: GroupScreen, pending: list[PendingSquare]) -> GroupResult
             c for c in group.cells
             if c.cp is not None and (not square.cps or c.cp in square.cps) and square.low <= c.cp <= square.high and (c.row, c.col) not in used
         ]
-        glowing = [c for c in cells if c.glow]
-        if glowing:
-            used.add((glowing[0].row, glowing[0].col))
+        glowing = [c for c in cells if c.glow and not c.shiny]
+        if cells and (square.date_ok or glowing):
+            chosen = glowing[0] if glowing else cells[0]
+            used.add((chosen.row, chosen.col))
             result.verified.append(square.index)
         elif cells:
             used.add((cells[0].row, cells[0].col))
-            result.review.append((square.index, "That CP is in your list, but without the same-day glow."))
+            result.review.append((square.index, "That CP is in your list, but I couldn't confirm the catch date (it wasn't readable on the Pokémon's page) and there's no same-day glow."))
         else:
             result.unmatched.append(square.index)
     return result

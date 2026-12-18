@@ -221,7 +221,7 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
         )
         await finish_submission(interaction, outcome, data, "a Pokémon")
 
-    @submit.command(name="group", description="Send your Pokémon list screenshot (blue glow = caught today)")
+    @submit.command(name="group", description="Send your Pokémon list screenshot to confirm your squares")
     @app_commands.describe(image="Screenshot of the Pokémon list showing every Pokémon you are submitting")
     async def submit_group(interaction: discord.Interaction, image: discord.Attachment) -> None:
         await interaction.response.defer(ephemeral=True)

@@ -10,6 +10,8 @@ from test_service import ServiceCase, StubScraper
 from bingobot.entries import BRONZE, FINISHER, GOLD, SILVER
 from bingobot.scraping.base import ScrapedEvent, ScrapedPokemon
 from bingobot.service import NotJoinedError, ServiceError
+from zoneinfo import ZoneInfo
+
 from bingobot.verify.screens import FEMALE, MALE, Appraisal, CpReading, GroupCell, GroupScreen
 
 T0 = 1_800_000_000_000  # a base timestamp in ms
@@ -186,6 +188,42 @@ class ChecklistTests(FlowCase):
         # ranges differ, so craft a CP inside both ranges when they overlap; otherwise skip the overlap assertion
         pending = [r for r in self.svc.progress(1, 5).rows if r.status == "pending_group"]
         self.assertLessEqual(len(pending), 2)
+
+
+class DateAndClosingTests(FlowCase):
+    def submit_all(self, group_at, glow=False):
+        self.svc.join(1, 5)
+        specs = self.specs(5)
+        for spec in specs:
+            self.screens.appraisals.append(good(spec, caught=[date(2027, 1, 16)]))  # the date was read and is the event day
+            self.svc.submit_pokemon(1, 5, IMG, T0)
+        self.screens.groups.append(group_of(*[((s.low + s.high) // 2, glow) for s in specs]))
+        return self.svc.submit_group(1, 5, IMG, group_at)
+
+    def test_a_confirmed_date_verifies_without_the_same_day_glow(self):
+        out = self.submit_all(T0 + 10_000, glow=False)
+        self.assertEqual(out.kind, "verified")
+        self.assertFalse(out.reviews)
+
+    def test_entries_close_at_the_end_of_the_last_event_day_in_the_communitys_timezone(self):
+        late_utc = T0 + 142_200_000  # 2027-01-16 23:30 UTC
+        self.svc._tz = ZoneInfo("Europe/London")
+        self.assertIsNone(self.svc._late_reason(self.svc.theme_for(1), late_utc))  # still the 16th in London
+        self.svc._tz = ZoneInfo("Pacific/Auckland")
+        self.assertIn("after the event closed", self.svc._late_reason(self.svc.theme_for(1), late_utc))  # already the 17th in Auckland
+        self.svc._tz = None  # no timezone configured: the host's local time is used, nothing is fixed
+        self.assertIsNone(self.svc._late_reason(self.svc.theme_for(1), T0))
+
+    def test_a_late_group_image_goes_to_staff_instead_of_being_rejected_or_passed(self):
+        self.svc._tz = ZoneInfo("Europe/London")
+        out = self.submit_all(T0 + 2 * 86_400_000)  # the 17th: the event ended on the 16th
+        self.assertEqual(len(out.reviews), len(self.specs(5)))  # every square waits for staff
+        self.assertIsNone(out.completed)
+
+    def test_unknown_timezone_falls_back_to_the_hosts_time(self):
+        self.assertIsNone(self.svc._community_timezone("Not/AZone"))
+        self.assertIsNone(self.svc._community_timezone(""))
+        self.assertEqual(str(self.svc._community_timezone("Europe/London")), "Europe/London")
 
 
 class RankingTests(FlowCase):

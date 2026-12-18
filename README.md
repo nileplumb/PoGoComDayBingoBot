@@ -100,7 +100,7 @@ Every admin command lives under **`/bingoadmin`**, a separate top-level command 
 | `/bingo join` | anyone | Opt in to the **current event only** and get your own card. Nothing carries over to later months |
 | `/bingo card [member] [extended]` | joined members | Show your (or another member's) card; `extended` adds the CP table section |
 | `/bingo submit pokemon image` | joined members | Send one Pokémon's page (tap *Appraise* so the caught date shows). The bot finds the square it fits |
-| `/bingo submit group image` | joined members | Send your Pokémon list screenshot; the blue glow confirms same-day catches and verifies the squares |
+| `/bingo submit group image` | joined members | Send your Pokémon list screenshot; the same CP in the list confirms each square (a blue same-day glow is a bonus, never required) |
 | `/bingo progress` | joined members | Your checklist (private): ✅ verified, ⏳ waiting for the group image, 🔎 with staff, ⬜ open |
 | `/bingo results` | anyone | Current standings with 🥇🥈🥉 and 🏅 finishers |
 | `/bingo winners [month]` | anyone | Archived winners of finished events (`2026-12`) |
@@ -295,12 +295,22 @@ fixtures, rendering of both layouts (checked visually against your Gible card), 
 2. For each Pokémon they `/bingo submit pokemon` its page. The bot reads the CP, the species (from the candy label and the
    "caught on" line, since Pokémon get renamed), the size badge (XXL/XXS), the gender icon and, if the appraisal is open, the caught
    date, and finds a square it fits. It then waits for the group image.
-3. `/bingo submit group` with the Pokémon list. A square is verified when the same CP appears there **with the blue same-day glow**,
-   which stops a Pokémon being levelled up after the fact. A weekend event can use one group image per day.
+3. `/bingo submit group` with the Pokémon list. A square is verified when the same CP appears there, which stops a Pokémon being
+   levelled up after the fact, **and** its catch date was read on the Pokémon's page inside the event. If that date couldn't be read, the
+   blue same-day glow can stand in for it; with neither, staff decide. The glow is only a bonus: a missing one never blocks anything
+   (multi-day events never have it, and dark sprites can hide it), and a shiny's cyan sprite is never mistaken for it.
+   A weekend event can use one group image per day. Entries stay open until the end of the event's last day in the community's
+   `timezone` (set it in `config/community.yaml`, e.g. `Europe/London`; empty uses the computer's own time). A later submission goes to
+   staff instead of being turned away.
+
+**Dates.** The game prints the catch date in the player's own format. If the day is above 12 (13/12/2026) the format is certain and is
+remembered for that player's later screenshots. An ambiguous one (04/12) passes alone only if *both* readings are event days; otherwise
+staff decide. Where the game shows a place ("around Stoke-On-Trent") it is **not** used: it is missing on traded Pokémon, hidden by
+some spoofers, and changes across a street, so it never affects a result.
 
 **What the bot decides alone.** It rejects only when it is sure (a different Pokémon, caught on a non-event day, a CP clearly outside
-every range). Anything unreadable or borderline (a CP one digit off, a size badge it can't read, a gender icon it has no template for,
-a Pokémon in the list without the glow) goes to **staff**: the screenshot is re-posted with Approve / Reject buttons, and the image is
+every range). Anything unreadable or borderline (a CP one digit off, a size badge it can't read, a catch date that can't be read when the glow is also missing,
+a Pokémon that isn't in the list with the same CP) goes to **staff**: the screenshot is re-posted with Approve / Reject buttons, and the image is
 removed from Discord the moment someone decides. If it can't tell what a screenshot is at all, it simply asks for a clearer one.
 
 **Staff.** An admin runs `/bingoadmin staff add` and picks a role or a single person: no IDs needed. IDs can also be pasted into
@@ -318,11 +328,19 @@ Standings use 🥇 🥈 🥉 and 🏅 for finishers. When a new event starts, th
 * Logs rotate at `LOG_MAX_MB`, are compressed (`bingo.log.1.gz` ...) and only `LOG_BACKUPS` are kept.
 * The bot only ever deletes its own messages, so it does not need the Manage Messages permission, and it never needs the message-content intent.
 
-**What works well and what doesn't (tested on your four screenshots).** The caught date, name and CP read reliably, the group list reads
-nine for nine with its glow, and XXL badges read in both the gold and teal styles. Where the evidence is weak the bot says "unsure"
-instead of guessing: Inteleon's CP overlaps its antenna and some resolutions blur the badge, so those go to staff. Known limits:
-* Only the **male** gender icon has a template (from your Nickit screenshot). Female icons can't be recognised yet, so ♀ squares go to staff.
-  Add `bingobot/verify/templates/female.png` (a crop of the icon, like `male.png`) and they will be automatic.
+**What works well and what doesn't (tested on 41 screenshots across an iPhone 17, 14 Pro, 11 and 7, plus the original four).** The
+caught date, species and CP read on all of them: the CP is read digit by digit from a white-text mask (so it survives yellow, teal and
+purple backgrounds, the Lucky background, and four-digit CPs), and both male and female icons are recognised on every phone. The group
+list reads exactly nine for nine, tells shiny entries (sparkle icon) from same-day glow, and ignores the sort button under the list.
+Where the evidence is weak the bot says "unsure" instead of guessing. Known limits:
+* **Size badges** are teal normally and **gold** when it's the player's personal record for that species (TALLEST / SHORTEST is shown
+  under the height); both read the same. Under the appraisal overlay the pill is dimmed. If it can't be read cleanly the answer is
+  "unknown" and staff decide; the bot never guesses between XL and XXL.
+* **Genderless species** (Klink, Magnemite...) show no gender icon. That is read as "no gender", never as a failure, and can't satisfy a
+  ♂/♀ clue.
+* The **same-day glow** is invisible around very dark sprites (Gastly, Duskull), so it can only ever add confidence.
+* The appraisal **stars and bars animate** and differ between captures of the same Pokémon, so they are never used.
+* A **traded** Pokémon shows its original catch date and nothing on its page marks it as traded.
 * XL/XS clues: it is not known whether the game shows a badge for those, so a missing badge is sent to staff rather than rejected.
 * The date format on the appraisal depends on the phone ("04/12/2026" could be 4 December or 12 April); both readings are accepted.
 * Reading was tuned on four screenshots from one phone. More samples (other phones, languages, light/dark mode) will improve it.

@@ -80,3 +80,100 @@
 23:26:27 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
 23:26:27 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
 23:26:27 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:27:31 INFO    __main__: starting jobs=3 screenshot_checking=True
+00:27:31 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+00:27:31 WARNING discord.client: davey is not installed, voice will NOT be supported
+00:27:31 INFO    discord.client: logging in using static token
+00:27:33 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: b424fc17b21dbc16bd74721c9e0e87cf).
+00:27:35 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+00:27:37 INFO    bingobot.stats.gamemaster: stats loaded origin=bundled snapshot source=bundled:master-latest-raw.json species=1403
+00:27:39 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+00:27:39 INFO    bingobot.stats.gamemaster: stats refreshed source=watwowmap species=1403 moves=555
+00:27:39 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=True
+00:27:55 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=True detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+00:27:57 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+00:27:57 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:27:59 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:28:02 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:30:22 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:30:22 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:30:22 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:30:59 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:30:59 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:30:59 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:31:13 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:31:13 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:31:13 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:34:11 INFO    __main__: starting jobs=3 screenshot_checking=True
+00:34:11 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+00:34:11 WARNING discord.client: davey is not installed, voice will NOT be supported
+00:34:11 INFO    discord.client: logging in using static token
+00:34:13 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: 9b08ec9dbac6af69c8c9a3fba1033215).
+00:34:15 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+00:34:17 INFO    bingobot.stats.gamemaster: stats loaded origin=cache source=watwowmap species=1403
+00:34:19 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+00:34:19 INFO    bingobot.stats.gamemaster: stats source unchanged source=watwowmap
+00:34:19 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=False
+00:34:27 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=False detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+00:34:37 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+00:35:06 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:35:06 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:35:06 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:35:41 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:35:41 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:35:41 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:48:12 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:48:12 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:48:12 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+00:58:11 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+00:58:11 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+00:58:11 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+01:03:47 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+01:03:49 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+01:03:51 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+01:05:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349.png used=252.png
+01:05:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Treecko wanted=252_f1349_s.png used=252_s.png
+01:05:58 INFO    bingobot.imaging.icons: icon fallback used pokemon=Sceptile wanted=254_f1355.png used=254.png
+03:13:55 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+06:34:37 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+06:36:28 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+07:25:59 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+08:56:20 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+10:20:56 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+12:34:36 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=False detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+12:34:37 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+12:47:42 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+13:57:40 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+15:50:32 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+16:12:04 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+16:19:38 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+18:08:38 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+18:23:48 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+18:34:37 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+19:31:02 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+19:51:15 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+23:07:43 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+23:26:38 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+00:12:42 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+00:34:21 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+00:34:22 INFO    bingobot.stats.gamemaster: stats source unchanged source=watwowmap
+00:34:22 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=False
+00:34:37 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+00:34:42 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=False detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+03:03:07 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+03:46:16 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+04:47:39 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+06:34:37 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
+07:51:07 INFO    discord.gateway: Shard ID None has successfully RESUMED session 9b08ec9dbac6af69c8c9a3fba1033215.
+10:07:38 INFO    __main__: starting jobs=3 screenshot_checking=True
+10:07:38 WARNING discord.client: PyNaCl is not installed, voice will NOT be supported
+10:07:38 WARNING discord.client: davey is not installed, voice will NOT be supported
+10:07:38 INFO    discord.client: logging in using static token
+10:07:39 INFO    discord.gateway: Shard ID None has connected to Gateway (Session ID: 7bb5af8b596c3b1ef0fba7f58ade2f5c).
+10:07:41 INFO    bingobot.bot.client: bot ready user=PoGoBingo#9131 guilds=1
+10:07:44 INFO    bingobot.stats.gamemaster: stats loaded origin=cache source=watwowmap species=1403
+10:07:45 WARNING bingobot.stats.gamemaster: supplementary source failed source=pokeminers error=CP multipliers are not increasing
+10:07:46 INFO    bingobot.stats.gamemaster: stats source unchanged source=watwowmap
+10:07:46 INFO    bingobot.jobs.runner: job finished job=refresh-stats changed=False
+10:08:02 INFO    bingobot.jobs.runner: job finished job=refresh-theme changed=False detail=Theme: January 2027 Community Day Classic: Treecko (1 Pokémon).
+10:08:04 INFO    bingobot.jobs.runner: job finished job=cleanup events_purged=0 messages_deleted=0 temp_files_swept=0
