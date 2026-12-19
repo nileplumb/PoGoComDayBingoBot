@@ -97,17 +97,13 @@ Every admin command lives under **`/bingoadmin`**, a separate top-level command 
 
 | Command | Who | What |
 |---|---|---|
-| `/bingo join` | anyone | Opt in to the **current event only** and get your own card. Nothing carries over to later months |
-| `/bingo card [member] [extended]` | joined members | Show your (or another member's) card; `extended` adds the CP table section |
-| `/bingo submit pokemon image` | joined members | Send one Pokémon's page (tap *Appraise* so the caught date shows). The bot finds the square it fits |
-| `/bingo submit group image` | joined members | Send your Pokémon list screenshot; the same CP in the list confirms each square (a blue same-day glow is a bonus, never required) |
-| `/bingo progress` | joined members | Your checklist (private): ✅ verified, ⏳ waiting for the group image, 🔎 with staff, ⬜ open |
-| `/bingo results` | anyone | Current standings with 🥇🥈🥉 and 🏅 finishers |
-| `/bingo winners [month]` | anyone | Archived winners of finished events (`2026-12`) |
-| `/bingoadmin staff add / remove` | Manage Server | Choose the role(s) and/or individual people who can approve unsure screenshots |
-| `/bingo staff list` | anyone | Who can approve |
-| `/bingo win` | anyone | Post your card with the submission guidelines (`config/messages.yaml`) |
-| `/bingo theme show` | anyone | Current theme |
+| `/bingo info` | anyone | The event at a glance: theme, event days, when entries close, how it works, and (if you've joined) your checklist and what to do next |
+| `/bingo join [extended]` | anyone | Opt in to the **current event only** and get your own card (`extended` adds the CP table section). Nothing carries over to later months |
+| `/bingo card [member] [extended]` | joined members | Show your (or another member's) card again |
+| `/bingo submit [image ... image5]` | joined members | The one command for evidence. Attach up to five screenshots, each either a Pokémon's page (tap *Appraise* so the caught date shows) or your Pokémon list; the bot works out which is which. The reply (private) is your checklist (✅ verified, ⏳ send your list, 🔎 with staff, ⬜ open) and exactly what is still needed. Run it with no image to see just that |
+| `/bingo results [month]` | anyone | Current standings with 🥇🥈🥉 and 🏅 finishers; add a past month (`2026-12`) for that event's winners |
+| `/bingoadmin square member number action` | staff | Staff's last word on one square, whatever the bot decided: **Verify** accepts it, **Reopen** undoes a verification or rejection so the player can resubmit (a card that was complete drops out of the standings). Needs the staff list, not only Manage Server; to let a staff role use it, allow that role for the command under Server Settings → Integrations |
+| `/bingoadmin staff add / remove / list` | Manage Server | Choose the role(s) and/or individual people who can approve unsure screenshots, and see who they are |
 | `/bingoadmin theme set pokemon:<names> [kind] [title] [evolution] [move] [move_type] [hero_url]` | Manage Server | Override the theme for this server, e.g. `Gible`, or `Sandshrew, Alolan Sandshrew`; the optional fields fill the hero header (evolution sprite, charge move box, news header image) |
 | `/bingoadmin theme clear` | Manage Server | Back to the scraped theme |
 | `/bingoadmin theme refresh` | Manage Server | Scrape the news pages now (manual trigger) |
@@ -292,12 +288,17 @@ fixtures, rendering of both layouts (checked visually against your Gible card), 
 
 **How a member gets verified.** Each square is a checklist item.
 1. `/bingo join` opts the member in for the current event and shows their card.
-2. For each Pokémon they `/bingo submit pokemon` its page. The bot reads the CP, the species (from the candy label and the
+2. For each Pokémon they send its page with `/bingo submit`. The bot reads the CP, the species (from the candy label and the
    "caught on" line, since Pokémon get renamed), the size badge (XXL/XXS), the gender icon and, if the appraisal is open, the caught
    date, and finds a square it fits. It then waits for the group image.
-3. `/bingo submit group` with the Pokémon list. A square is verified when the same CP appears there, which stops a Pokémon being
+3. `/bingo submit` with the Pokémon list too. A square is verified when the same CP appears there, which stops a Pokémon being
    levelled up after the fact, **and** its catch date was read on the Pokémon's page inside the event. If that date couldn't be read, the
-   blue same-day glow can stand in for it; with neither, staff decide. The glow is only a bonus: a missing one never blocks anything
+   blue same-day glow can stand in for it; with neither, staff decide.
+   **The list alone can also confirm plain squares** (no gender/size clue), on an event day: a cell counts when it has the blue same-day
+   halo, isn't shiny, its CP is in the square's range, and the name under the sprite is still the species. Renamed Pokémon, shinies,
+   clue squares and regional forms still need the Pokémon's own page. The reply says what the list confirmed and what is still needed.
+   **Safety nets:** the reply to `/bingo submit` has an *Ask staff to check my card* button (it re-posts the screenshots and pings
+   staff), and staff can verify or reopen any square with `/bingoadmin square`. The glow is only a bonus: a missing one never blocks anything
    (multi-day events never have it, and dark sprites can hide it), and a shiny's cyan sprite is never mistaken for it.
    A weekend event can use one group image per day. Entries stay open until the end of the event's last day in the community's
    `timezone` (set it in `config/community.yaml`, e.g. `Europe/London`; empty uses the computer's own time). A later submission goes to
@@ -318,7 +319,7 @@ removed from Discord the moment someone decides. If it can't tell what a screens
 
 **Winners.** A card is complete when all its squares are verified; its time is the **submission time of the last piece of evidence**
 (not when staff clicked), so slow approvals don't cost anyone their place. Equal timestamps share a rank (a draw: 1st, 1st, 3rd).
-Standings use 🥇 🥈 🥉 and 🏅 for finishers. When a new event starts, the old event's final table is archived for `/bingo winners`.
+Standings use 🥇 🥈 🥉 and 🏅 for finishers. When a new event starts, the old event's final table is archived for `/bingo results month:`.
 
 **Privacy and clean-up.**
 * Screenshots are read **in memory** and never saved by the bot. Tesseract's temporary files go to `data/tmp` and are removed after each
@@ -338,7 +339,9 @@ Where the evidence is weak the bot says "unsure" instead of guessing. Known limi
   "unknown" and staff decide; the bot never guesses between XL and XXL.
 * **Genderless species** (Klink, Magnemite...) show no gender icon. That is read as "no gender", never as a failure, and can't satisfy a
   ♂/♀ clue.
-* The **same-day glow** is invisible around very dark sprites (Gastly, Duskull), so it can only ever add confidence.
+* The **same-day glow** is measured as a soft cyan halo around the sprite (the extra cyan 25-90 px out compared with the plain page), so it
+  works on dark and pale sprites alike: 9 of 9 on a same-day grid, none on any older grid (weakest real halo 5.0, strongest false one
+  2.0). A half-cut bottom row has no plain page to compare with, so it is left undecided rather than guessed.
 * The appraisal **stars and bars animate** and differ between captures of the same Pokémon, so they are never used.
 * A **traded** Pokémon shows its original catch date and nothing on its page marks it as traded.
 * XL/XS clues: it is not known whether the game shows a badge for those, so a missing badge is sent to staff rather than rejected.

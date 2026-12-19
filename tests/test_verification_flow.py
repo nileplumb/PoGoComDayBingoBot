@@ -33,6 +33,9 @@ class FakeScreens:
     def group(self, image):
         return self.groups.pop(0)
 
+    def kind(self, image):
+        return "group" if getattr(image, "kind_hint", None) == "group" else "pokemon"
+
 
 def seedot_event(dates=(date(2027, 1, 16),)):
     return ScrapedEvent("Seedot Community Day", "https://x/news", "monthly", [ScrapedPokemon("Seedot")], 2027, 1, dates=list(dates))
@@ -157,6 +160,7 @@ class ChecklistTests(FlowCase):
 
     def test_a_group_image_with_nothing_pending_or_nothing_readable(self):
         self.svc.join(1, 5)
+        self.screens.groups.append(group_of((100, False)))  # nothing pending and nothing here that can stand on its own
         self.assertEqual(self.svc.submit_group(1, 5, IMG, T0).kind, "waiting")
         self.screens.appraisals.append(good(self.specs(5)[0]))
         self.svc.submit_pokemon(1, 5, IMG, T0)
@@ -188,6 +192,46 @@ class ChecklistTests(FlowCase):
         # ranges differ, so craft a CP inside both ranges when they overlap; otherwise skip the overlap assertion
         pending = [r for r in self.svc.progress(1, 5).rows if r.status == "pending_group"]
         self.assertLessEqual(len(pending), 2)
+
+
+class OneSubmitCommandTests(FlowCase):
+    """/bingo submit takes either screenshot and tells the player what is still needed."""
+
+    class Picture:  # stands in for a decoded screenshot; only the classifier looks at it
+        def __init__(self, kind):
+            self.kind_hint = kind
+
+    def test_each_screenshot_is_routed_by_what_it_is(self):
+        self.svc.join(1, 7)
+        spec = self.specs(7)[0]
+        self.screens.appraisals.append(good(spec, caught=[date(2027, 1, 16)]))
+        page = self.svc.submit_screenshot(1, 7, self.Picture("pokemon"), T0)
+        self.assertEqual(page.kind, "pending")
+        self.screens.groups.append(group_of(((spec.low + spec.high) // 2, False)))
+        lst = self.svc.submit_screenshot(1, 7, self.Picture("group"), T0 + 1000)
+        self.assertEqual(lst.kind, "verified")  # the date was already confirmed from the page, so no glow is needed
+
+    def test_next_steps_say_exactly_what_is_left(self):
+        self.svc.join(1, 7)
+        specs = self.specs(7)
+        self.screens.appraisals.append(good(specs[0], caught=[date(2027, 1, 16)]))
+        self.svc.submit_screenshot(1, 7, self.Picture("pokemon"), T0)
+        text = self.svc.status_text(1, 7)
+        self.assertIn("Send your Pokémon list screenshot", text)  # square 1 waits for the list
+        self.assertIn("Still to do: square 2", text)  # the others still need their pages
+        self.assertNotIn("Every square is verified", text)
+
+    def test_a_player_who_has_not_joined_is_told_how_to_join(self):
+        text = self.svc.info(1, 99)
+        self.assertIn("Seedot", text)
+        self.assertIn("/bingo join", text)
+        self.assertIn("16 Jan", text)  # the closing day is shown
+
+    def test_info_for_a_joined_player_includes_their_checklist(self):
+        self.svc.join(1, 8)
+        text = self.svc.info(1, 8)
+        self.assertIn("0/", text)  # progress line, e.g. 0/9 verified
+        self.assertIn("/bingo submit", text)
 
 
 class DateAndClosingTests(FlowCase):
@@ -390,7 +434,7 @@ class HelperTests(FlowCase):
         text = BingoService.format_progress(self.svc.progress(1, 5))
         lines = text.splitlines()
         self.assertEqual(lines[0], "**Seedot Community Day**: 0/8 verified")
-        self.assertIn("\u23F3 Square 1", lines[1]); self.assertIn("waiting for your group image", lines[1])
+        self.assertIn("\u23F3 Square 1", lines[1]); self.assertIn("send your Pokémon list", lines[1])
         self.assertTrue(all(line.startswith("\u2B1C") for line in lines[2:]))
         self.assertEqual(len(lines), 9)
 

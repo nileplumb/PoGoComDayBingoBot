@@ -71,6 +71,35 @@ class ReviewView(discord.ui.View):
             await interaction.followup.send(self.service.congratulation(interaction.guild_id, outcome.completed, f"<@{outcome.user_id}>"))
 
 
+class AskStaffView(discord.ui.View):
+    """Shown under a submit reply: lets a player ask staff to look at their card by hand (for anything the bot got wrong or couldn't judge).
+    It re-posts the screenshots just sent so staff have them in front of them. Lasts 15 minutes, the life of the private reply."""
+
+    def __init__(self, service: BingoService, files: list[bytes]) -> None:
+        super().__init__(timeout=900)
+        self.service = service
+        self.files = files
+        self.used = False
+
+    @discord.ui.button(label="Ask staff to check my card", style=discord.ButtonStyle.secondary)
+    async def ask(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.used:
+            await interaction.response.send_message("Staff have already been asked.", ephemeral=True)
+            return
+        self.used = True
+        button.disabled = True
+        pings = self.service.staff_mentions(interaction.guild_id)
+        attachments = [discord.File(io.BytesIO(data), filename=f"screenshot{n}.png") for n, data in enumerate(self.files, 1)]
+        message = await interaction.channel.send(
+            content=f"{pings} {interaction.user.mention} asked for a manual check of their bingo card"
+                    + (" (their latest screenshots are attached)." if attachments else ". Staff can use `/bingoadmin square` to verify or reopen a square."),
+            files=attachments, allowed_mentions=discord.AllowedMentions(roles=True, users=True),
+        )
+        await asyncio.to_thread(self.service.track_staff_message, interaction.guild_id, message.channel.id, message.id)
+        await interaction.response.edit_message(view=self)
+        await interaction.followup.send("Staff have been asked to take a look.", ephemeral=True)
+
+
 class BingoBot(discord.Client):
     def __init__(self, service: BingoService, jobs: list[dict], temp_dir: Path | None = None) -> None:
         super().__init__(intents=discord.Intents(guilds=True))  # slash commands need no privileged intents
@@ -139,9 +168,6 @@ class BingoBot(discord.Client):
 
 def register(tree: app_commands.CommandTree, service: BingoService, bot=None) -> None:
     bingo = app_commands.Group(name="bingo", description="Community Day bingo", guild_only=True)
-    theme = app_commands.Group(name="theme", description="Show the bingo theme", parent=bingo)
-    submit = app_commands.Group(name="submit", description="Send screenshots to verify your card", parent=bingo)
-    staff = app_commands.Group(name="staff", description="Who can approve unsure screenshots", parent=bingo)
     # Admin commands live in their own top-level group, which Discord hides from anyone without Manage Server
     # (Discord only lets permissions be set on a top-level command, so this cannot be done inside /bingo).
     bingoadmin = app_commands.Group(name="bingoadmin", description="Bingo administration", guild_only=True,
@@ -188,21 +214,22 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
             await interaction.channel.send(service.congratulation(interaction.guild_id, outcome.completed, interaction.user.mention))
 
     # ---- joining and cards --------------------------------------------------------------------
+    @bingo.command(name="info", description="This event's theme, dates and how to take part, plus your progress")
+    async def info(interaction: discord.Interaction) -> None:
+        text = await asyncio.to_thread(service.info, interaction.guild_id, interaction.user.id)
+        await interaction.response.send_message(text, ephemeral=True)
+
     @bingo.command(name="join", description="Join this month's bingo and get your own card")
-    async def join(interaction: discord.Interaction) -> None:
+    @app_commands.describe(extended="Also show the CP-by-level table under your card")
+    async def join(interaction: discord.Interaction, extended: bool = False) -> None:
         result = await asyncio.to_thread(service.join, interaction.guild_id, interaction.user.id)
         intro = "You're in! " if result.newly_joined else "You've already joined. "
-        await send_card(interaction, interaction.user, intro=intro)
+        await send_card(interaction, interaction.user, intro=intro, extended=extended)
 
     @bingo.command(name="card", description="Show your bingo card (or another member's)")
     @app_commands.describe(member="Whose card to show (defaults to you)", extended="Also show the CP-by-level table underneath")
     async def card(interaction: discord.Interaction, member: discord.Member | None = None, extended: bool = False) -> None:
         await send_card(interaction, member or interaction.user, extended=extended)
-
-    @bingo.command(name="win", description="Post your card with the submission guidelines")
-    async def win(interaction: discord.Interaction) -> None:
-        text = service.messages.get("win_guidelines", "Here is {member}'s bingo card:").format(member=interaction.user.mention)
-        await send_card(interaction, interaction.user, intro=text + "\n")
 
     @bingoadmin.command(name="reroll", description="Give a member a new card for this event (admin)")
     @admin
@@ -211,7 +238,61 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
         await send_card(interaction, member, intro="Re-rolled! ")
 
     # ---- verification -------------------------------------------------------------------------
-    @submit.command(name="pokemon", description="Send one Pokémon's page (with the appraisal open) for a square")
+    @bingo.command(name="submit", description="Send your screenshots: the bot works out what each is and what's still needed")
+    @app_commands.describe(
+        image="A Pokémon's page (tap Appraise so the caught date shows) or your Pokémon list. Leave empty to see what's needed",
+        image2="Another screenshot (optional)", image3="Another screenshot (optional)",
+        image4="Another screenshot (optional)", image5="Another screenshot (optional)",
+    )
+    async def submit_screenshots(
+        interaction: discord.Interaction,
+        image: discord.Attachment | None = None, image2: discord.Attachment | None = None, image3: discord.Attachment | None = None,
+        image4: discord.Attachment | None = None, image5: discord.Attachment | None = None,
+    ) -> None:
+        await interaction.response.defer(ephemeral=True)
+        pictures = [a for a in (image, image2, image3, image4, image5) if a is not None]
+        if not pictures:  # nothing attached: show the checklist and what to do next
+            status = await asyncio.to_thread(service.status_text, interaction.guild_id, interaction.user.id)
+            await interaction.followup.send(status + "\n\nAttach a screenshot to this command to send it (up to five at once).", ephemeral=True,
+                                            view=AskStaffView(service, []))
+            return
+        notes: list[str] = []
+        completed = None
+        sent: list[bytes] = []
+        for number, attachment in enumerate(pictures, 1):
+            label = f"**Screenshot {number}:** " if len(pictures) > 1 else ""
+            try:
+                data, picture = await read_attachment(attachment)
+                outcome = await asyncio.to_thread(
+                    service.submit_screenshot, interaction.guild_id, interaction.user.id, picture, int(interaction.created_at.timestamp() * 1000)
+                )
+            except NotJoinedError:
+                raise
+            except ServiceError as error:
+                notes.append(f"{label}{error}")
+                continue
+            if outcome.review or outcome.reviews:
+                await post_for_review(interaction, outcome, data, "a screenshot")
+            notes.append(label + outcome.message)
+            sent.append(data)
+            completed = outcome.completed or completed
+        status = await asyncio.to_thread(service.status_text, interaction.guild_id, interaction.user.id)
+        await interaction.followup.send("\n".join(notes) + "\n\n" + status, ephemeral=True, view=AskStaffView(service, sent))
+        if completed:
+            await interaction.channel.send(service.congratulation(interaction.guild_id, completed, interaction.user.mention))
+
+    @bingo.command(name="results", description="Standings for this event, or the winners of a past one")
+    @app_commands.describe(month="A past event's month as YYYY-MM (leave empty for the current standings)")
+    async def results(interaction: discord.Interaction, month: str | None = None) -> None:
+        if month:
+            text = await asyncio.to_thread(service.winners, interaction.guild_id, month)
+        else:
+            try:
+                text = await asyncio.to_thread(service.results, interaction.guild_id)
+            except ServiceError:  # no event running: show the latest finished one instead
+                text = await asyncio.to_thread(service.winners, interaction.guild_id, None)
+        await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions.none())
+
     @app_commands.describe(image="Screenshot of the Pokémon's page; tap Appraise so the caught date shows")
     async def submit_pokemon(interaction: discord.Interaction, image: discord.Attachment) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -221,7 +302,6 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
         )
         await finish_submission(interaction, outcome, data, "a Pokémon")
 
-    @submit.command(name="group", description="Send your Pokémon list screenshot to confirm your squares")
     @app_commands.describe(image="Screenshot of the Pokémon list showing every Pokémon you are submitting")
     async def submit_group(interaction: discord.Interaction, image: discord.Attachment) -> None:
         await interaction.response.defer(ephemeral=True)
@@ -231,17 +311,6 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
         )
         await finish_submission(interaction, outcome, data, "a group image")
 
-    @bingo.command(name="progress", description="Your checklist: which squares are verified")
-    async def progress(interaction: discord.Interaction) -> None:
-        result = await asyncio.to_thread(service.progress, interaction.guild_id, interaction.user.id)
-        await interaction.response.send_message(BingoService.format_progress(result), ephemeral=True)
-
-    @bingo.command(name="results", description="Current standings for this event")
-    async def results(interaction: discord.Interaction) -> None:
-        text = await asyncio.to_thread(service.results, interaction.guild_id)
-        await interaction.response.send_message(text, allowed_mentions=discord.AllowedMentions.none())
-
-    @bingo.command(name="winners", description="Winners of finished events")
     @app_commands.describe(month="Month as YYYY-MM (defaults to the latest finished event)")
     async def winners(interaction: discord.Interaction, month: str | None = None) -> None:
         text = await asyncio.to_thread(service.winners, interaction.guild_id, month)
@@ -259,6 +328,29 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    @bingoadmin.command(name="square", description="Verify or reopen one square of a member's card (staff override)")
+    @app_commands.describe(member="Whose card", number="Square number as shown on the card (1-9)", action="Verify accepts it; Reopen undoes a verification or rejection")
+    @app_commands.choices(action=[app_commands.Choice(name="Verify (accept this square)", value="verify"), app_commands.Choice(name="Reopen (undo it so they can resubmit)", value="reopen")])
+    async def square(interaction: discord.Interaction, member: discord.Member, number: app_commands.Range[int, 1, 25], action: app_commands.Choice[str]) -> None:
+        """Checked against the staff list inside the service (not only Manage Server), so a staff role can be allowed to use it."""
+        actor = interaction.user
+        outcome = await asyncio.to_thread(
+            service.override_square, interaction.guild_id, actor.id, [r.id for r in getattr(actor, "roles", [])], _is_admin(actor),
+            member.id, number, action.value,
+        )
+        await interaction.response.send_message(outcome.message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        if outcome.completed:
+            await interaction.channel.send(service.congratulation(interaction.guild_id, outcome.completed, member.mention))
+
+    @admin_staff.command(name="list", description="Who can approve unsure screenshots (admin)")
+    @admin
+    async def staff_list(interaction: discord.Interaction) -> None:
+        roles, users = await asyncio.to_thread(service.staff_list, interaction.guild_id)
+        parts = [f"<@&{r}>" for r in sorted(roles)] + [f"<@{u}>" for u in sorted(users)]
+        text = ("Staff: " + ", ".join(parts)) if parts else "No staff set yet. Use `/bingoadmin staff add`."
+        await interaction.response.send_message(text + "\n(Members with Manage Server can always approve.)", ephemeral=True,
+                                                allowed_mentions=discord.AllowedMentions.none())
+
     @admin_staff.command(name="remove", description="Stop a role or person approving screenshots (admin)")
     @app_commands.describe(target="A role or a single person")
     @admin
@@ -271,24 +363,7 @@ def register(tree: app_commands.CommandTree, service: BingoService, bot=None) ->
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none(),
         )
 
-    @staff.command(name="list", description="Who can approve unsure screenshots")
-    async def staff_list(interaction: discord.Interaction) -> None:
-        roles, users = await asyncio.to_thread(service.staff_list, interaction.guild_id)
-        parts = [f"<@&{r}>" for r in sorted(roles)] + [f"<@{u}>" for u in sorted(users)]
-        text = ("Staff: " + ", ".join(parts)) if parts else "No staff set yet. An admin can use `/bingoadmin staff add`."
-        await interaction.response.send_message(text + "\n(Members with Manage Server can always approve.)", ephemeral=True,
-                                                allowed_mentions=discord.AllowedMentions.none())
-
     # ---- theme (admin) ------------------------------------------------------------------------
-    @theme.command(name="show", description="Show the current bingo theme")
-    async def theme_show(interaction: discord.Interaction) -> None:
-        current = service.theme_for(interaction.guild_id)
-        if current is None:
-            raise ServiceError("There is no active bingo theme yet.")
-        names = ", ".join(p.name for p in current.pokemon)
-        origin = "set by an admin" if current.manual else (current.source_url or "scraped")
-        await interaction.response.send_message(f"**{current.title}** ({current.kind}, {origin})\n{names}")
-
     @admin_theme.command(name="set", description="Override the theme with chosen Pokémon (admin)")
     @app_commands.describe(
         pokemon="Comma-separated names, e.g. Gible, or Sandshrew, Alolan Sandshrew",

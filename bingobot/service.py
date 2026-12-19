@@ -35,7 +35,7 @@ from .staff import StaffRegistry
 from .stats.gamemaster import StatsProvider
 from .stats.models import type_icon_id
 from .stats.profiles import DEFAULT_MAX_COLUMNS, DEFAULT_REGIONAL, plan_extended
-from .verify.judge import PendingSquare, SquareSpec, Verdict, judge_group, judge_pokemon, squares_from_card
+from .verify.judge import GroupResult, PendingSquare, SquareSpec, Verdict, judge_group, group_only_matches, judge_pokemon, squares_from_card
 from .verify.screens import ScreenReader
 from .store import JsonStore
 
@@ -47,6 +47,13 @@ MAX_HEADER_SPRITES = 10
 
 class ServiceError(Exception):
     """A problem worth telling the user about in plain words."""
+
+
+DEFAULT_HOWTO = (
+    ":one: `/bingo join` gets your card. :two: Catch the event Pokémon. "
+    ":three: `/bingo submit` with your screenshots: each Pokémon's page (tap *Appraise* so the caught date shows) and your Pokémon list "
+    "showing all your bingo Pokémon together. The bot tells you what's still needed. :four: Complete the card to win; `/bingo results` shows the standings."
+)
 
 
 class NotJoinedError(ServiceError):
@@ -654,6 +661,55 @@ class BingoService:
                 "Ask an admin."
             )
 
+    def submit_screenshot(self, guild_id: int, user_id: int, image: Image.Image, submitted_ms: int) -> Outcome:
+        """The one submit entry point: works out whether this is a Pokémon's page or the Pokémon list and handles it accordingly."""
+        self._need_reader()
+        if self.screens.kind(image) == "group":
+            return self.submit_group(guild_id, user_id, image, submitted_ms)
+        return self.submit_pokemon(guild_id, user_id, image, submitted_ms)
+
+    @staticmethod
+    def next_steps(progress: Progress) -> str:
+        """What the player still has to do, in plain words, from their checklist."""
+        def squares(rows) -> str:
+            return ", ".join(str(r.index + 1) for r in rows)
+        open_rows = [r for r in progress.rows if r.status == "open"]
+        waiting = [r for r in progress.rows if r.status == "pending_group"]
+        staff = [r for r in progress.rows if r.status == "review"]
+        lines = []
+        if waiting:
+            lines.append(f"\u27A1\uFE0F Send your Pokémon list screenshot (all your bingo Pokémon together) to confirm square {squares(waiting)}.")
+        if open_rows:
+            lines.append(f"\u27A1\uFE0F Still to do: square {squares(open_rows)}. Send each Pokémon's page (tap *Appraise* so the date shows).")
+        if staff:
+            lines.append(f"\U0001F50E With staff: square {squares(staff)}. You'll be told when it's decided.")
+        if not lines:
+            lines.append("\U0001F389 Every square is verified!")
+        return "\n".join(lines)
+
+    def status_text(self, guild_id: int, user_id: int) -> str:
+        """The player's checklist followed by what to do next (what `/bingo submit` ends with)."""
+        progress = self.progress(guild_id, user_id)
+        return self.format_progress(progress) + "\n\n" + self.next_steps(progress)
+
+    def info(self, guild_id: int, user_id: int) -> str:
+        """The event at a glance: theme, days, closing time, how it works, and where this player is up to."""
+        theme = self.theme_for(guild_id)
+        if theme is None:
+            raise ServiceError("There is no active bingo theme yet.")
+        names = ", ".join(p.name for p in theme.pokemon)
+        lines = [f"**{theme.title}**" + (f": {names}" if names else "")]
+        days = ", ".join(dt.date.fromisoformat(d).strftime("%a %d %b %Y") for d in theme.event_dates)
+        if days and theme.ends_on:
+            zone = str(self._tz) if self._tz else "the server's local time"
+            lines.append(f"Event day{'s' if len(theme.event_dates) > 1 else ''}: {days}. Entries stay open until the end of {theme.ends_on.strftime('%a %d %b')} ({zone}).")
+        lines.append(self.messages.get("info_howto", DEFAULT_HOWTO).strip())
+        try:
+            lines.append("**You:** " + self.status_text(guild_id, user_id).replace("\n\n", "\n"))
+        except NotJoinedError:
+            lines.append("**You:** you haven't joined yet. Use `/bingo join` to get your own card.")
+        return "\n\n".join(lines)
+
     def progress(self, guild_id: int, user_id: int) -> Progress:
         theme, card, specs = self._context(guild_id, user_id)
         saved = self.entries.squares(guild_id, theme.event_key, user_id)
@@ -705,10 +761,11 @@ class BingoService:
         self.entries.put_square(guild_id, theme.event_key, user_id, spec.index, {
             "status": PENDING_GROUP, "cps": verdict.cps, "submitted_at": submitted_ms,
             "date_ok": verdict.date_ok, "date_order": verdict.date_order})
-        return Outcome("pending", f"\u2705 Square {spec.index + 1} ({spec.label}) looks good. Now send your group image to confirm its CP.")
+        return Outcome("pending", f"\u2705 Square {spec.index + 1} ({spec.label}) looks good. ")
 
     def submit_group(self, guild_id: int, user_id: int, image: Image.Image, submitted_ms: int) -> Outcome:
-        """The Pokémon list screenshot: confirms same-day catches and that CPs weren't changed by levelling up."""
+        """The Pokémon list screenshot. It confirms Pokémon whose page was already sent (the CP wasn't powered up since), and on its own
+        it can confirm plain squares: a cell with the same-day halo, a CP in range and the species' own name, on an event day."""
         self._need_reader()
         theme, card, specs = self._context(guild_id, user_id)
         by_index = {s.index: s for s in specs}
@@ -717,20 +774,32 @@ class BingoService:
             PendingSquare(i, entry.get("cps", []), by_index[i].low, by_index[i].high, bool(entry.get("date_ok")))
             for i, entry in sorted(saved.items()) if entry.get("status") == PENDING_GROUP and i in by_index
         ]
-        if not pending:
-            return Outcome("waiting", "You have no Pokémon waiting for a group image. Send each Pokémon's page with `/bingo submit pokemon` first.")
         group = self.screens.group(image)
         if not group.cells:
             return Outcome("unclear", "\u2753 I couldn't read any Pokémon in that image. Send the Pokémon list screenshot (the one with the CP numbers).")
-        result = judge_group(group, pending)
+        result = judge_group(group, pending) if pending else GroupResult()
+        # Plain squares the list can confirm by itself (only on an event day, when the same-day halo proves the catch date).
+        today = dt.datetime.fromtimestamp(submitted_ms / 1000, self._tz).date()
+        days = self._event_days(theme)
+        open_specs = [s for s in specs if s.index not in saved]
+        alone = group_only_matches(group, open_specs, result.used, bool(days) and today in days)
         late = self._late_reason(theme, submitted_ms)
-        if late and result.verified:  # a late group image is staff's call, not an automatic pass
+        if late:  # a late list is staff's call, not an automatic pass
             result.review.extend((i, late) for i in result.verified)
             result.verified = []
         reviews = []
         for index in result.verified:
             entry = saved[index]
             self.entries.put_square(guild_id, theme.event_key, user_id, index, {**entry, "status": VERIFIED, "evidence_at": submitted_ms})
+        verified_alone = []
+        for index, cell in alone:
+            if late:
+                result.review.append((index, late))
+                saved = {**saved, index: {"status": PENDING_GROUP, "cps": [cell.cp], "submitted_at": submitted_ms}}
+                continue
+            self.entries.put_square(guild_id, theme.event_key, user_id, index, {
+                "status": VERIFIED, "source": "list", "cps": [cell.cp], "submitted_at": submitted_ms, "evidence_at": submitted_ms})
+            verified_alone.append(index)
         for index, reason in result.review:
             review = self._new_review(guild_id, theme, user_id, "group", by_index[index], reason, submitted_ms)
             self.entries.put_square(guild_id, theme.event_key, user_id, index, {
@@ -739,13 +808,53 @@ class BingoService:
         completed = self._completion(guild_id, theme, user_id, len(specs))
         parts = []
         if result.verified:
-            parts.append(f"\u2705 Verified: " + ", ".join(f"square {i + 1}" for i in result.verified))
+            parts.append("\u2705 Verified: " + ", ".join(f"square {i + 1}" for i in result.verified))
+        if verified_alone:
+            parts.append("\u2705 Verified from your list alone (same-day glow, the species' name and a CP in range): "
+                         + ", ".join(f"square {i + 1}" for i in verified_alone))
         if result.review:
-            parts.append(f"\U0001F50E Sent to staff: " + ", ".join(f"square {i + 1}" for i, _ in result.review))
+            parts.append("\U0001F50E Sent to staff: " + ", ".join(f"square {i + 1}" for i, _ in result.review))
         if result.unmatched:
             parts.append("Not in this image yet: " + ", ".join(f"square {i + 1}" for i in result.unmatched))
-        kind = "verified" if result.verified else ("review" if reviews else "waiting")
+        if not (result.verified or verified_alone or result.review):
+            parts.append("I couldn't confirm any square from this list on its own. A list confirms a square when the Pokémon still has its own name, "
+                         "shows the blue same-day halo and its CP fits; squares with a gender or size clue, shinies and renamed Pokémon need "
+                         "each Pokémon's own page.")
+        kind = "verified" if (result.verified or verified_alone) else ("review" if reviews else "waiting")
         return Outcome(kind, "\n".join(parts), reviews=reviews or None, completed=completed)
+
+    def override_square(self, guild_id: int, staff_id: int, role_ids: list[int], is_admin: bool, member_id: int, number: int, action: str) -> DecisionOutcome:
+        """Staff's last word on a square, whatever the bot decided: 'reopen' undoes a verification (or a rejection) so the player can
+        submit again; 'verify' accepts the square outright. A card that was complete drops out of the standings if a square is reopened."""
+        if not self.staff.is_staff(guild_id, staff_id, role_ids, is_admin):
+            raise ServiceError("Only staff can change a square. An admin can add you with /bingoadmin staff add.")
+        theme, card, specs = self._context(guild_id, member_id)
+        index = number - 1
+        spec = next((s for s in specs if s.index == index), None)
+        if spec is None:
+            raise ServiceError(f"There is no square {number} on that card (it has {len(specs)}).")
+        entry = self.entries.squares(guild_id, theme.event_key, member_id).get(index)
+        if entry and entry.get("review_id"):  # settle any open staff review for it so its buttons can't undo this later
+            review = self.store.get("reviews", str(guild_id), entry["review_id"])
+            if review and review.get("status") == "open":
+                review.update({"status": "overridden", "decided_by": staff_id})
+                self.store.set("reviews", str(guild_id), entry["review_id"], review)
+        if action == "reopen":
+            self.entries.clear_square(guild_id, theme.event_key, member_id, index)
+            self.entries.clear_completion(guild_id, theme.event_key, member_id)
+            return DecisionOutcome(member_id, False, f"Square {number} ({spec.label}) reopened for <@{member_id}>. They can submit it again.")
+        now_ms = int(dt.datetime.now(dt.timezone.utc).timestamp() * 1000)
+        self.entries.put_square(guild_id, theme.event_key, member_id, index, {
+            "status": VERIFIED, "source": "staff", "cps": (entry or {}).get("cps", []), "submitted_at": now_ms, "evidence_at": now_ms, "approved_by": staff_id})
+        completed = self._completion(guild_id, theme, member_id, len(specs))
+        return DecisionOutcome(member_id, True, f"Square {number} ({spec.label}) accepted for <@{member_id}>.", completed)
+
+    def track_staff_message(self, guild_id: int, channel_id: int, message_id: int) -> None:
+        """Schedule a message re-posted for staff (screenshots) for deletion with the rest of the event's data."""
+        theme = self.theme_for(guild_id)
+        after = self.entries.meta(guild_id, theme.event_key).get("purge_after") if theme else None
+        if after:
+            self.retention.track(guild_id, channel_id, message_id, dt.date.fromisoformat(after))
 
     def attach_review_message(self, guild_id: int, review_id: str, channel_id: int, message_id: int) -> None:
         review = self.store.get("reviews", str(guild_id), review_id)
@@ -782,7 +891,7 @@ class BingoService:
         if review["stage"] == "pokemon":  # eligible, but the group image still has to confirm it
             # Staff vouched for it, so the doubtful CP reading is dropped: any CP in the square's range will match.
             self.entries.put_square(guild_id, event_key, user_id, index, {**entry, "status": PENDING_GROUP, "cps": []})
-            return DecisionOutcome(user_id, True, f"Square {index + 1} approved. It now needs the group image.")
+            return DecisionOutcome(user_id, True, f"Square {index + 1} approved. It now needs your Pokémon list screenshot (`/bingo submit`).")
         self.entries.put_square(guild_id, event_key, user_id, index, {**entry, "status": VERIFIED, "evidence_at": entry.get("group_at", review["at"])})
         theme = self.theme_for(guild_id)
         total = len(squares_from_card(self._card_for(guild_id, user_id, theme, self._generator()), self.stats.get())) if theme else 0
@@ -863,7 +972,7 @@ class BingoService:
     @staticmethod
     def format_progress(progress: Progress) -> str:
         icons = {"verified": "\u2705", "pending_group": "\u23F3", "review": "\U0001F50E", "open": "\u2B1C"}
-        notes = {"pending_group": " (waiting for your group image)", "review": " (with staff)"}
+        notes = {"pending_group": " (send your Pokémon list to confirm)", "review": " (with staff)"}
         done = sum(1 for r in progress.rows if r.status == "verified")
         lines = [f"**{progress.theme.title}**: {done}/{len(progress.rows)} verified"]
         lines += [f"{icons.get(r.status, '\u2B1C')} Square {r.index + 1}: {r.label}{notes.get(r.status, '')}" for r in progress.rows]

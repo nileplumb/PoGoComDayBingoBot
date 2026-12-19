@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from .screens import FEMALE, MALE, Appraisal, GroupScreen, normalise_name
+from .screens import FEMALE, MALE, Appraisal, GroupCell, GroupScreen, normalise_name
 
 CP_MARGIN = 3  # a confident CP this close to a range edge still goes to a human
 
@@ -158,6 +158,7 @@ class GroupResult:
     verified: list[int] = field(default_factory=list)
     review: list[tuple[int, str]] = field(default_factory=list)  # (square, reason)
     unmatched: list[int] = field(default_factory=list)  # still waiting for a group image that shows them
+    used: set[tuple[int, int]] = field(default_factory=set)  # list cells already spoken for, so one Pokémon can't confirm two squares
 
 
 def judge_group(group: GroupScreen, pending: list[PendingSquare]) -> GroupResult:
@@ -182,4 +183,41 @@ def judge_group(group: GroupScreen, pending: list[PendingSquare]) -> GroupResult
             result.review.append((square.index, "That CP is in your list, but I couldn't confirm the catch date (it wasn't readable on the Pokémon's page) and there's no same-day glow."))
         else:
             result.unmatched.append(square.index)
+    result.used = used
     return result
+
+
+def name_matches_species(name: str | None, species: str) -> bool:
+    """Whether the name printed under a list cell is (a close misreading of) the species. A renamed Pokémon simply won't match."""
+    from difflib import SequenceMatcher
+
+    seen, want = normalise_name(name or ""), normalise_name(species)
+    if not seen or not want:
+        return False
+    if seen == want:
+        return True
+    # one misread letter is fine for a longer name; a short name (Aron, Abra, Onix) must be exact so neighbours can't be confused
+    return min(len(seen), len(want)) >= 5 and abs(len(seen) - len(want)) <= 1 and SequenceMatcher(None, seen, want).ratio() >= 0.8
+
+
+def group_only_matches(group: GroupScreen, open_squares: list[SquareSpec], used: set[tuple[int, int]], today_is_event_day: bool) -> list[tuple[int, GroupCell]]:
+    """Plain squares the Pokémon list alone can confirm, so only the chase squares (♂/♀, XL/XS ...) need a Pokémon's own page.
+
+    A cell confirms a square only when everything the list can show agrees: it carries the blue same-day halo and today is an event
+    day (that proves the catch date), it isn't shiny (a shiny's cyan sprite can't prove the halo), its CP was read clearly and lies in
+    the square's range, and its name is still the species (the list shows no species otherwise). Squares with a clue, or whose
+    species has regional/other forms, are left for the Pokémon's page."""
+    if not today_is_event_day:
+        return []
+    taken, found = set(used), []
+    for square in open_squares:
+        if square.clue is not None or "_" in square.key:
+            continue
+        for cell in group.cells:
+            if (cell.row, cell.col) in taken or cell.cp is None or not cell.cp_confident or cell.shiny or not cell.glow:
+                continue
+            if square.low <= cell.cp <= square.high and name_matches_species(cell.name, square.species):
+                taken.add((cell.row, cell.col))
+                found.append((square.index, cell))
+                break
+    return found

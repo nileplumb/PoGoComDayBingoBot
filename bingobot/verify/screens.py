@@ -62,6 +62,7 @@ class GroupCell:
     cp_confident: bool
     glow: bool  # the pale cyan "caught today" halo; only ever a bonus signal (never counted on a shiny, whose sprite is cyan too)
     shiny: bool = False  # the sparkle icon under the CP
+    name: str | None = None  # the text under the sprite: the species unless the player renamed it (so it is only ever a hint)
 
 
 @dataclass
@@ -604,7 +605,29 @@ def glow_fraction(image: Image.Image, box: tuple[int, int, int, int]) -> float:
     return float(cyan.mean())
 
 
-GLOW_THRESHOLD = 0.04
+GLOW_THRESHOLD = 0.04  # (the older share-of-cyan-pixels measure; kept for reference, no longer what decides)
+GLOW_SCORE_MIN = 3.5  # the weakest real halo seen scores 5.0 (a dark Gastly); the strongest "no halo" cell scores 2.0
+
+
+def glow_score(image: Image.Image, x: int, top: int, s: float) -> float:
+    """How strongly a soft pale-cyan halo surrounds a cell's sprite, as the extra cyan tint in the rings 25-90 px out from the sprite's
+    centre compared with the plain page further out. The halo is a soft blob behind the Pokémon, so this works for dark and solid
+    sprites that hide the inner part of it, and for pale sprites, where counting cyan pixels did not. About 0 with no halo; 5-30 with one."""
+    x0, y0 = int((x - 60) * s), int(top)
+    crop = image.crop((x0, y0, int((x + 280) * s), min(image.height, int(top + 330 * s)))).convert("RGB")
+    a = np.asarray(crop).astype(float)
+    if a.size == 0:
+        return 0.0
+    tint = (a[..., 1] + a[..., 2]) / 2 - a[..., 0]
+    yy, xx = np.mgrid[0 : tint.shape[0], 0 : tint.shape[1]]
+    d = np.hypot(xx + x0 - (x + 110) * s, yy + y0 - (top + 165 * s)) / s
+    far = (d > 150) & (d < 200)
+    if far.sum() < 200:  # the cell is cut off by the screen edge: not enough plain page to compare with
+        return 0.0
+    baseline = float(np.median(tint[far]))
+    rings = [(lo, hi) for lo, hi in ((25, 45), (45, 65), (65, 90))]
+    scores = [float(np.median(tint[(d >= lo) & (d < hi)])) - baseline for lo, hi in rings if ((d >= lo) & (d < hi)).sum() >= 100]
+    return max(scores) if scores else 0.0
 
 
 def is_shiny_cell(image: Image.Image, x: int, top: int, s: float) -> bool:
@@ -615,6 +638,17 @@ def is_shiny_cell(image: Image.Image, x: int, top: int, s: float) -> bool:
         return False
     r, g, b = a[..., 0], a[..., 1], a[..., 2]
     return float(((b - r > 25) & (r < 110) & (g < 140) & (b > 70)).mean()) > 0.03
+
+
+def _cell_name(image: Image.Image, x: int, top: int, s: float, ocr: OcrEngine) -> str | None:
+    """The name printed under a cell's sprite (a nickname if the player set one). Icons beside it (tag, Lucky) and stray marks are dropped."""
+    y0, y1 = int(top + 275 * s), int(top + 370 * s)
+    if y0 >= image.height - 12:
+        return None
+    band = image.crop((int((x - 40) * s), y0, int((x + 260) * s), min(image.height, y1)))
+    text = re.sub(r"[^\w \-'.:]", " ", ocr.text(band, psm=7), flags=re.UNICODE)
+    text = re.sub(r"\s+", " ", text).strip(" _-.:")
+    return text or None
 
 
 def parse_group(image: Image.Image, ocr: OcrEngine, max_rows: int = 6) -> GroupScreen:
@@ -639,7 +673,8 @@ def parse_group(image: Image.Image, ocr: OcrEngine, max_rows: int = 6) -> GroupS
                 continue
             sprite_box = (int((135 + 381 * col - 25) * s), int(top + 60 * s), int((135 + 381 * col + 245) * s), int(top + 270 * s))
             shiny = is_shiny_cell(image, int(135 + 381 * col), top, s)
-            found.append(GroupCell(row, col, reading.best, reading.confident, (not shiny) and glow_fraction(image, sprite_box) >= GLOW_THRESHOLD, shiny))
+            name = _cell_name(image, int(135 + 381 * col), top, s, ocr)
+            found.append(GroupCell(row, col, reading.best, reading.confident, (not shiny) and glow_score(image, int(135 + 381 * col), top, s) >= GLOW_SCORE_MIN, shiny, name))
         if not found:
             break  # first empty row: the list has ended
         screen.cells.extend(found)
@@ -661,3 +696,12 @@ class ScreenReader:
 
     def group(self, image: Image.Image) -> GroupScreen:
         return parse_group(image, self.ocr)
+
+    def kind(self, image: Image.Image) -> str:
+        """'group' for the Pokémon list (its search bar has the 'Show evolutionary line' toggle under it), otherwise 'pokemon'.
+        Players can send either with the one submit command, so the bot works out which it was given."""
+        W, H = image.size
+        for word in self.ocr.words(image.crop((0, int(H * 0.15), W, int(H * 0.30)))):
+            if word.text.upper().startswith("EVOLUTION"):
+                return "group"
+        return "pokemon"

@@ -1,7 +1,8 @@
-# Text for /bingo win. Placeholders: {member}  (literal curly braces must be doubled: {{ }})
+# Text for /bingo info (the "how it works" part). Leave it out to use the built-in wording.
+info_howto: |
+  :one: `/bingo join` gets your card. :two: Catch the event Pokémon.
+  :three: `/bingo submit` with your screenshots: each Pokémon's page (tap *Appraise* so the caught date shows) and your Pokémon list showing all your bingo Pokémon together. The bot tells you what's still needed.
+  :four: Complete the card to win; `/bingo results` shows the standings.
+
+# Title of the win shout-out. Placeholders: {event}
 win_title: "{event} Shoutout!"
-win_guidelines: |
-  :one: Submit **screenshots** showing your caught Pokémon.
-  :two: An appraisal screenshot of each event Pokémon you caught today, ideally renamed e.g. bingo1, bingo2.
-  :three: A screenshot showing all of your bingo Pokémon in your inventory from today's catches.
-  Here is {member}'s bingo card for reference:

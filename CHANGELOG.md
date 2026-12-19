@@ -1,5 +1,34 @@
 # Changelog
 
+## The Pokémon list can confirm plain squares; staff safety nets
+
+- **Group-first verification.** `/bingo submit` with the Pokémon list now confirms plain squares by itself on an event day: the cell has the
+  same-day halo, isn't shiny, its CP is in range, and the name under the sprite is still the species. Gender/size-clue squares, shinies,
+  renamed Pokémon and regional forms still ask for the Pokémon's own page, and the reply says exactly which and why.
+- **Much better glow detection.** The halo is measured as extra cyan in rings around the sprite instead of counting cyan pixels: 9 of 9 on
+  a same-day grid (it missed the dark Gastly and Duskull before), 12 of 12 fully visible on an Android list (it found 5 before), and none on
+  any of the 36 cells of older grids. Shinies are excluded by their sparkle icon.
+- **Names under the sprites are read** from the list (a nickname just won't match).
+- **Staff safety nets.** The submit reply has *Ask staff to check my card* (re-posts the screenshots, pings staff). `/bingoadmin square`
+  lets staff verify or reopen any square, even one the bot verified; reopening takes a completed card out of the standings and settles any
+  open review for that square so old Approve/Reject buttons can't undo it.
+- Reading a list now takes a little longer (one extra read per cell for its name).
+
+## Simpler commands: ten player commands down to five
+
+Players now have `/bingo info`, `join`, `card`, `submit` and `results`. Nothing about verification changed.
+
+- **`/bingo submit`** replaces `submit pokemon`, `submit group` and `progress`. Attach up to five screenshots, each a Pokémon's page or the
+  Pokémon list; the bot works out which is which. The private reply is your checklist plus what is still needed ("send your Pokémon list to
+  confirm square 1, 3", "still to do: square 2, send its page"). With no image it just shows that.
+- **`/bingo info`** replaces `theme show` and `win`: theme, event days, when entries close, how it works, and your own progress.
+- **`/bingo join extended:true`** gives the CP table straight away.
+- **`/bingo results [month]`** also covers the old `winners` (add a month like `2026-12`).
+- **`staff list`** moved to `/bingoadmin staff list`, next to add and remove.
+- `/bingo win` is gone: it only posted your card, which looked like the start of a claim. Winning happens automatically when the last square
+  verifies. `config/messages.yaml` now uses `info_howto` (the old `win_guidelines` entry is simply unused; leaving it in is harmless).
+- Discord caches command lists, so players may take a short while (or a restart of Discord) to see the new set.
+
 ## Size badges, Android, long lists
 
 Tested on a Xiaomi 17T Pro (Android, 1280x2772) and re-checked against all earlier phones: 8 of 9 size badges read correctly, the ninth

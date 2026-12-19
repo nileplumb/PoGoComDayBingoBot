@@ -109,6 +109,10 @@ class EntryBook:
         self.store.set("entries", str(guild), event_key, "users", str(user), "complete_at", at)
         return at
 
+    def clear_completion(self, guild: int, event_key: str, user: int) -> None:
+        """Take a card out of the standings (a verified square was reopened by staff)."""
+        self.store.set("entries", str(guild), event_key, "users", str(user), "complete_at", None)
+
     def complete_at(self, guild: int, event_key: str, user: int) -> int | None:
         return self.store.get("entries", str(guild), event_key, "users", str(user), "complete_at")
 

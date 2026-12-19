@@ -286,11 +286,10 @@ class CommandLayoutTests(unittest.TestCase):
         self.assertEqual(set(top), {"bingo", "bingoadmin"})
         self.assertTrue(top["bingoadmin"].default_permissions.manage_guild)
         self.assertIsNone(top["bingo"].default_permissions)
-        self.assertEqual(self.names(top["bingoadmin"]), {"theme set", "theme clear", "theme refresh", "staff add", "staff remove",
+        self.assertEqual(self.names(top["bingoadmin"]), {"theme set", "theme clear", "theme refresh", "staff add", "staff remove", "staff list", "square",
                                                          "uicons", "typeicons", "reroll", "stats-refresh"})
         member = self.names(top["bingo"])
-        self.assertEqual(member, {"join", "card", "win", "progress", "results", "winners", "theme show", "staff list",
-                                  "submit pokemon", "submit group"})
+        self.assertEqual(member, {"info", "join", "card", "submit", "results"})  # the whole player-facing surface: five commands
 
 
 class UserConfigTests(unittest.TestCase):
@@ -323,11 +322,13 @@ class UserConfigTests(unittest.TestCase):
         self.assertIn("config/*.yaml", ignore)
         self.assertIn("!config/*.example.yaml", ignore)
 
-    def test_win_guidelines_describe_the_screenshot_flow(self):
-        text = yaml.safe_load((ROOT / "config/messages.example.yaml").read_text())["win_guidelines"]
+    def test_the_howto_text_describes_the_one_submit_command(self):
+        text = yaml.safe_load((ROOT / "config/messages.example.yaml").read_text())["info_howto"]
         self.assertNotIn("collage", text.lower())
-        self.assertIn("{member}", text)
-        text.format(member="@x")  # braces are valid for .format
+        for command in ("/bingo join", "/bingo submit", "/bingo results"):
+            self.assertIn(command, text)
+        for gone in ("submit pokemon", "submit group", "/bingo win", "/bingo progress"):
+            self.assertNotIn(gone, text)
 
 
 class SampleCardTests(ServiceCase):

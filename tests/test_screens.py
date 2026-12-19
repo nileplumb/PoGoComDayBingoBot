@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 from helpers import ROOT
 
 from bingobot.verify.ocr import TesseractOcr, sweep_temp, tesseract_available
-from bingobot.verify.screens import FEMALE, MALE, parse_appraisal, parse_group, read_cp
+from bingobot.verify.screens import FEMALE, MALE, ScreenReader, parse_appraisal, parse_group, read_cp
 
 SHOTS = ROOT / "tests/fixtures/screens"
 GROUP_TRUTH = [775, 775, 758, 746, 745, 745, 738, 738, 572]
@@ -61,7 +61,7 @@ class RealScreenshotTests(unittest.TestCase):
 
     def test_a_pokemon_without_the_blue_glow_is_detected(self):
         im = shot("group")
-        ImageDraw.Draw(im).rectangle((110, 753, 380, 963), fill=im.getpixel((600, 2100)))  # paint out row 0 / col 0's halo
+        ImageDraw.Draw(im).rectangle((110, 753, 380, 963), fill=im.getpixel((435, 858)))  # paint out row 0 / col 0's halo with the page colour from the gap beside it
         cells = parse_group(im, self.ocr).cells
         self.assertEqual([c.glow for c in cells], [False] + [True] * 8)
 
@@ -175,10 +175,12 @@ class OtherPhonesAndLayoutsTests(unittest.TestCase):
             self.assertEqual(sorted(c.cp for c in group.cells if c.shiny), [15, 463])
             self.assertFalse(any(c.glow for c in group.cells))  # caught days earlier, and a cyan shiny sprite is not a glow
 
-    def test_same_day_glow_is_found_where_the_halo_is_visible(self):
+    def test_names_under_the_sprites_are_read_on_the_same_day_grid(self):
+        self.assertEqual([c.name for c in self.same_day.cells], ["Gastly", "Dratini", "Dratini", "Duskull", "Frillish", "Honedge", "Honedge", "Honedge", "Honedge"])
+
+    def test_same_day_glow_is_found_on_every_cell_including_dark_sprites(self):
         self.assertEqual([c.cp for c in self.same_day.cells], [678, 545, 537, 444, 709, 781, 763, 762, 762])
-        glowing = {c.cp for c in self.same_day.cells if c.glow}
-        self.assertTrue({545, 537, 709, 781} <= glowing)  # dark sprites (Gastly, Duskull) can hide it: it is only ever a bonus
+        self.assertTrue(all(c.glow for c in self.same_day.cells))  # Gastly and Duskull too: the halo is measured around the sprite
         self.assertFalse(any(c.shiny for c in self.same_day.cells))
 
 
@@ -232,6 +234,27 @@ class AndroidAndSizeBadgeTests(unittest.TestCase):
         self.assertIsNone(self.traded.date_order)
         self.assertEqual(self.traded.species_hints["caught_line"], "CHARIZARD")
 
+    def test_names_under_the_sprites_are_read_for_the_group_only_check(self):
+        self.assertTrue(all(c.name == "Mareep" for c in self.mareeps.cells[:-1]))
+        self.assertIsNone(self.mareeps.cells[-1].name)  # the half-hidden last cell has no name to read, so it can't confirm anything
+
+    def test_a_halo_is_found_on_a_long_list_and_a_cut_off_row_is_left_undecided(self):
+        glowing = [c for c in self.mareeps.cells if c.glow]
+        self.assertGreaterEqual(len(glowing), 12)  # every visible Mareep has the halo
+        self.assertFalse(self.mareeps.cells[-1].glow)  # the half-hidden bottom row has no plain page to compare with, so it isn't claimed
+
     def test_a_long_scrolled_list_reads_every_visible_row(self):
         self.assertEqual([c.cp for c in self.mareeps.cells], [303, 324, 480, 69, 40, 581, 716, 204, 65, 243, 36, 438, 298])
         self.assertTrue(all(c.cp_confident for c in self.mareeps.cells))
+
+
+@unittest.skipUnless(tesseract_available(), "Tesseract is not installed")
+class ScreenKindTests(unittest.TestCase):
+    """/bingo submit accepts either screenshot, so the bot must tell a Pokémon list from a Pokémon's page."""
+
+    def test_lists_and_pages_are_told_apart_on_every_phone(self):
+        reader = ScreenReader(TesseractOcr())
+        for name in ("group", "iphone7_group", "iphone14_group", "group_same_day", "android_group_mareep"):
+            self.assertEqual(reader.kind(shot(name)), "group", name)
+        for name in ("nickit", "lechonk", "iphone7_bingo4_male", "klink_genderless", "kecleon_traded", "android_xxl_record", "android_mareep_lightning"):
+            self.assertEqual(reader.kind(shot(name)), "pokemon", name)
