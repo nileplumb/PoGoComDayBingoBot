@@ -1,0 +1,10 @@
+.env
+data/
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+
+# your live config (created from the *.example.yaml on first run); the examples stay tracked
+config/*.yaml
+!config/*.example.yaml
